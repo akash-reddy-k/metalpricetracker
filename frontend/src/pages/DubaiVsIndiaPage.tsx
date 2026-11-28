@@ -10,7 +10,7 @@ type ProductFormat = 'jewellery' | 'bullion';
 type CustomsMode = 'allowance' | 'custom';
 
 const PURITY_FACTORS: Record<GoldPurityKey, { label: string; value: number }> = {
-  '24K': { label: '24K (99.9% Pure)', value: 0.999 },
+  '24K': { label: '24K (99.99% Pure)', value: 1 },
   '22K': { label: '22K (91.6% Jewellery)', value: 0.916 },
   '18K': { label: '18K (75.0% Jewellery)', value: 0.75 },
 };
@@ -180,7 +180,7 @@ const DubaiVsIndiaPage: React.FC = () => {
                   onChange={(e) => setWeightGrams(parseFloat(e.target.value) || 0)}
                 />
                 <div className="preset-chips">
-                  {[8, 10, 20, 40, 100].map((g) => (
+                  {[1, 8, 10, 20, 40, 100].map((g) => (
                     <button
                       key={g}
                       type="button"
@@ -327,24 +327,25 @@ const DubaiVsIndiaPage: React.FC = () => {
             </div>
 
             <div className="cost-breakdown" style={{ marginTop: '14px' }}>
+              <div className="cost-section-label">🇦🇪 Dubai Purchase Breakdown</div>
               <div className="cost-row">
-                <span>🇦🇪 Dubai Metal Cost ({calc.grams}g {purity})</span>
+                <span>Dubai Metal Cost ({calc.grams}g {purity})</span>
                 <span>
                   {formatAed(calc.dubaiMetalAed)} ({formatInr(calc.dubaiMetalAed * aedToInr)})
                 </span>
               </div>
               <div className="cost-row">
                 <span>Dubai Making / Mint Charge</span>
-                <span>{formatAed(calc.dubaiMakingAed)}</span>
+                <span>+{formatAed(calc.dubaiMakingAed)}</span>
               </div>
               <div className="cost-row">
                 <span>UAE VAT ({format === 'jewellery' ? '5%' : '0% on 24K bullion'})</span>
                 <span>+{formatAed(calc.dubaiVatAed)}</span>
               </div>
               {calc.dubaiVatRefundAed > 0 && (
-                <div className="cost-row" style={{ color: 'var(--up-green)' }}>
+                <div className="cost-row">
                   <span>Airport Tourist VAT Refund (85%)</span>
-                  <span>-{formatAed(calc.dubaiVatRefundAed)}</span>
+                  <span style={{ color: 'var(--up-green)' }}>-{formatAed(calc.dubaiVatRefundAed)}</span>
                 </div>
               )}
               {calc.customsDutyInr > 0 && (
@@ -358,8 +359,11 @@ const DubaiVsIndiaPage: React.FC = () => {
                 <span>{formatInr(calc.dubaiLandedInr)}</span>
               </div>
 
-              <div className="cost-row" style={{ marginTop: '12px' }}>
-                <span>🇮🇳 India Metal Cost ({calc.grams}g {purity})</span>
+              <div className="cost-section-label" style={{ marginTop: '14px' }}>
+                🇮🇳 India Purchase Breakdown
+              </div>
+              <div className="cost-row">
+                <span>India Metal Cost ({calc.grams}g {purity})</span>
                 <span>{formatInr(calc.indiaMetalInr)}</span>
               </div>
               <div className="cost-row">

@@ -84,8 +84,8 @@ const AnalyticsChart: React.FC<AnalyticsChartProps> = ({
       const rateToCountry = exchangeRates[country.currency];
       const spotPriceCountry = spotPriceUSD * rateToCountry;
 
-      // 2. Adjust for purity (compare 24k/fine 99.9% as benchmark for arbitrage)
-      const rawValueCountry = spotPriceCountry * 0.999;
+      // 2. Compare pure benchmark (100%) for arbitrage parity with price cards
+      const rawValueCountry = spotPriceCountry;
 
       // 3. Import duty
       const importDuty = rawValueCountry * (getMetalImportDuty(country, activeMetal) / 100);

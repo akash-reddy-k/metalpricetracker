@@ -15,7 +15,7 @@ USD, INR, EUR, GBP, AED, JPY, CAD, AUD, CHF, CNY, RUB, IDR, ZAR
 
 ## Weight Units
 
-Troy ounce (oz), gram (g), kilogram (kg), tola (10g), tael (37.5g), baht (15.244g), mesghal (4.6083g), pennyweight (dwt)
+Troy ounce (oz), gram (g), kilogram (kg), tola (11.6638g), tael (37.5g), baht (15.244g), mesghal (4.6083g), pennyweight (dwt)
 
 ## Countries and Tax Rates
 
@@ -67,8 +67,8 @@ Troy ounce (oz), gram (g), kilogram (kg), tola (10g), tael (37.5g), baht (15.244
   - Example: /india/gold, /united-states/silver, /united-arab-emirates/platinum
 - Country overview: /{country-slug}/
   - Example: /india/, /united-kingdom/
-- Blogs: /blogs
-- Tips: /tips
+- News: /news/
+- Tips: /tips/
 
 ## Country Slugs
 

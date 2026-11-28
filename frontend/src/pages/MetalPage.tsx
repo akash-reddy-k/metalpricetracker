@@ -13,6 +13,13 @@ const ChartFallback = () => (
   </div>
 );
 
+const METAL_TITLE: Record<MetalType, string> = {
+  gold: 'Gold',
+  silver: 'Silver',
+  platinum: 'Platinum',
+  palladium: 'Palladium',
+};
+
 const VALID_METALS: MetalType[] = ['gold', 'silver', 'platinum', 'palladium'];
 
 const MetalPage: React.FC = () => {
@@ -35,6 +42,15 @@ const MetalPage: React.FC = () => {
     }
   }, [countrySlug, metalParam]);
 
+  useEffect(() => {
+    if (!matchedCountry || !validMetal) return;
+    const prev = document.title;
+    document.title = `${METAL_TITLE[metal]} Price in ${matchedCountry.name} Today — Live Rate & Tax Calculator | MetalPrices.Online`;
+    return () => {
+      document.title = prev;
+    };
+  }, [matchedCountry, metal, validMetal]);
+
   if (!matchedCountry || !validMetal) {
     return <Navigate to="/" replace />;
   }
@@ -50,7 +66,11 @@ const MetalPage: React.FC = () => {
       />
 
       <Suspense fallback={<ChartFallback />}>
-        <TradingViewChart activeMetal={metal} selectedCurrency={ctx.selectedCurrency} />
+        <TradingViewChart
+          activeMetal={metal}
+          selectedCurrency={ctx.selectedCurrency}
+          weightUnit={ctx.weightUnit}
+        />
       </Suspense>
 
       <Calculator

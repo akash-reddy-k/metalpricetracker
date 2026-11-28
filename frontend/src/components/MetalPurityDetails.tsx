@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import type { SpotPrices, MetalType, CurrencyType, WeightUnit } from '../types/metals';
-import { getPricePerUnit } from '../services/priceEngine';
+import { getPricePerUnit, WEIGHT_CONVERSIONS, GRAMS_PER_TROY_OZ } from '../services/priceEngine';
 import {
   COUNTRIES,
   PURITY_OPTIONS,
   getMetalImportDuty,
   getMetalVatGst,
 } from '../data/countries';
+import { useAssociationRates, getFreshAssociationRate } from '../hooks/useAssociationRates';
 import { Gem, Layers } from 'lucide-react';
 
 interface MetalPurityDetailsProps {
@@ -37,12 +38,17 @@ export const MetalPurityDetails: React.FC<MetalPurityDetailsProps> = ({
   const currentCountry = COUNTRIES.find((c) => c.currency === selectedCurrency) || COUNTRIES[0];
   const currencyRate = exchangeRates[selectedCurrency];
   const purities = PURITY_OPTIONS[activeMetal];
+  const associationRates = useAssociationRates();
+  const assocRate = getFreshAssociationRate(associationRates, currentCountry.code, activeMetal);
 
   const dutyPercent = getMetalImportDuty(currentCountry, activeMetal);
   const vatPercent = getMetalVatGst(currentCountry, activeMetal);
 
   // Base spot value for 1 target weight unit of pure (100%) metal, in local currency.
   const baseUnitValue = spotPrices[activeMetal] * currencyRate * getPricePerUnit(1, weightUnit);
+  const assocUnitValue = assocRate
+    ? assocRate.perGramPure * WEIGHT_CONVERSIONS[weightUnit] * GRAMS_PER_TROY_OZ
+    : null;
 
   const formatCost = (val: number) =>
     new Intl.NumberFormat(undefined, {
@@ -61,8 +67,19 @@ export const MetalPurityDetails: React.FC<MetalPurityDetailsProps> = ({
         </h2>
       </div>
       <p className="panel-subtitle">
-        Duty-paid price per {weightUnit} for each {METAL_LABELS[activeMetal].toLowerCase()} fineness,
-        converted to {selectedCurrency} including {currentCountry.name}'s {dutyPercent}% import duty.
+        {assocRate ? (
+          <>
+            {assocRate.associationName} reference rate per {weightUnit} for each{' '}
+            {METAL_LABELS[activeMetal].toLowerCase()} fineness in {selectedCurrency} (
+            {assocRate.basisLabel}).
+          </>
+        ) : (
+          <>
+            Duty-paid price per {weightUnit} for each {METAL_LABELS[activeMetal].toLowerCase()}{' '}
+            fineness, converted to {selectedCurrency} including {currentCountry.name}&apos;s{' '}
+            {dutyPercent}% import duty.
+          </>
+        )}
       </p>
 
       <label className="vat-toggle purity-vat-toggle" htmlFor="purity-include-vat">
@@ -82,11 +99,24 @@ export const MetalPurityDetails: React.FC<MetalPurityDetailsProps> = ({
           {includeVat && <span>Incl. VAT/GST</span>}
         </div>
         {purities.map((p, idx) => {
-          const rawValue = baseUnitValue * p.value;
-          const dutyValue = rawValue * (dutyPercent / 100);
-          const priceExVat = rawValue + dutyValue;
-          const vatValue = priceExVat * (vatPercent / 100);
-          const priceIncVat = priceExVat + vatValue;
+          let priceExVat: number;
+          let priceIncVat: number;
+
+          if (assocUnitValue !== null && assocRate) {
+            const pureScaled = assocUnitValue * p.value;
+            if (assocRate.includesVat) {
+              priceIncVat = pureScaled;
+              priceExVat = pureScaled / (1 + vatPercent / 100);
+            } else {
+              priceExVat = pureScaled;
+              priceIncVat = priceExVat * (1 + vatPercent / 100);
+            }
+          } else {
+            const rawValue = baseUnitValue * p.value;
+            const dutyValue = rawValue * (dutyPercent / 100);
+            priceExVat = rawValue + dutyValue;
+            priceIncVat = priceExVat * (1 + vatPercent / 100);
+          }
 
           return (
             <div key={idx} className={`purity-row ${includeVat ? 'with-vat' : ''}`}>
@@ -102,9 +132,9 @@ export const MetalPurityDetails: React.FC<MetalPurityDetailsProps> = ({
       </div>
 
       <p className="purity-note">
-        Prices are live international spot × {selectedCurrency} exchange rate × fineness, plus{' '}
-        {dutyPercent}% import duty. VAT/GST and dealer premiums are excluded unless toggled. Use the
-        calculator below for making charges and mint premiums.
+        {assocRate
+          ? `${assocRate.note} Scaled by fineness; making charges and retail dealer markups are excluded. Use the calculator below for custom premiums.`
+          : `Prices are live international spot × ${selectedCurrency} exchange rate × fineness, plus ${dutyPercent}% import duty. VAT/GST and dealer premiums are excluded unless toggled. Use the calculator below for making charges and mint premiums.`}
       </p>
     </div>
   );

@@ -7,10 +7,12 @@ export interface TickerSpec {
   /** Currency the quote is denominated in */
   currency: string;
   /** Unit the quote is denominated in, for display and conversion */
-  unit: 'oz' | '10g' | 'kg' | 'ratio';
+  unit: 'oz' | '10g' | 'kg' | 'g' | 'ratio';
   label: string;
   /** True when TradingView reports this feed as delayed rather than real-time */
   delayed?: boolean;
+  /** True when TradingView only serves historical bars over WebSocket, not scanner quotes */
+  historyOnly?: boolean;
 }
 
 /**
@@ -71,6 +73,87 @@ export const TICKERS: Record<string, TickerSpec> = {
     label: 'Silver COMEX Futures',
     delayed: true,
   },
+  'NYMEX:PL1!': {
+    tv: 'NYMEX:PL1!',
+    kind: 'benchmark',
+    currency: 'USD',
+    unit: 'oz',
+    label: 'Platinum NYMEX Futures',
+    delayed: true,
+  },
+  'NYMEX:PA1!': {
+    tv: 'NYMEX:PA1!',
+    kind: 'benchmark',
+    currency: 'USD',
+    unit: 'oz',
+    label: 'Palladium NYMEX Futures',
+    delayed: true,
+  },
+  'SHFE:AU1!': {
+    tv: 'SHFE:AU1!',
+    kind: 'benchmark',
+    currency: 'CNY',
+    unit: 'g',
+    label: 'Gold SHFE Futures',
+    delayed: true,
+  },
+  'SHFE:AG1!': {
+    tv: 'SHFE:AG1!',
+    kind: 'benchmark',
+    currency: 'CNY',
+    unit: 'kg',
+    label: 'Silver SHFE Futures',
+    delayed: true,
+  },
+  'TOCOM:TGD1!': {
+    tv: 'TOCOM:TGD1!',
+    kind: 'benchmark',
+    currency: 'JPY',
+    unit: 'g',
+    label: 'Gold OSE/TOCOM Futures',
+    delayed: true,
+  },
+  'TOCOM:TPL1!': {
+    tv: 'TOCOM:TPL1!',
+    kind: 'benchmark',
+    currency: 'JPY',
+    unit: 'g',
+    label: 'Platinum OSE/TOCOM Futures',
+    delayed: true,
+  },
+
+  'FX_IDC:XAUINRG': {
+    tv: 'FX_IDC:XAUINRG',
+    kind: 'metal',
+    currency: 'INR',
+    unit: 'g',
+    label: 'Gold Spot (INR/g)',
+    historyOnly: true,
+  },
+  'FX_IDC:XAGINRG': {
+    tv: 'FX_IDC:XAGINRG',
+    kind: 'metal',
+    currency: 'INR',
+    unit: 'g',
+    label: 'Silver Spot (INR/g)',
+    historyOnly: true,
+  },
+  'FX_IDC:XPTINRG': {
+    tv: 'FX_IDC:XPTINRG',
+    kind: 'metal',
+    currency: 'INR',
+    unit: 'g',
+    label: 'Platinum Spot (INR/g)',
+    historyOnly: true,
+  },
+  'FX_IDC:XPDINRG': {
+    tv: 'FX_IDC:XPDINRG',
+    kind: 'metal',
+    currency: 'INR',
+    unit: 'g',
+    label: 'Palladium Spot (INR/g)',
+    historyOnly: true,
+  },
 };
 
 const FX_CURRENCIES = [
@@ -107,6 +190,10 @@ const ALIASES: Record<string, string> = {
   'PA=F': 'TVC:PALLADIUM',
   PALLADIUM: 'TVC:PALLADIUM',
   XPDUSD: 'TVC:PALLADIUM',
+  XAUINRG: 'FX_IDC:XAUINRG',
+  XAGINRG: 'FX_IDC:XAGINRG',
+  XPTINRG: 'FX_IDC:XPTINRG',
+  XPDINRG: 'FX_IDC:XPDINRG',
 };
 
 for (const currency of FX_CURRENCIES) {
@@ -123,7 +210,9 @@ export function resolveTicker(symbol: string): string | null {
 }
 
 /** Every ticker the hub polls upstream. One poll covers all clients. */
-export const ALL_TICKERS = Object.keys(TICKERS);
+export const ALL_TICKERS = Object.values(TICKERS)
+  .filter((t) => !t.historyOnly)
+  .map((t) => t.tv);
 
 export const DEFAULT_TICKERS = [
   'TVC:GOLD',

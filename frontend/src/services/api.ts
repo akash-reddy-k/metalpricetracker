@@ -11,6 +11,13 @@ export const METAL_TICKERS: Record<MetalType, string> = {
   palladium: 'TVC:PALLADIUM',
 };
 
+export const METAL_INR_GRAM_TICKERS: Record<MetalType, string> = {
+  gold: 'FX_IDC:XAUINRG',
+  silver: 'FX_IDC:XAGINRG',
+  platinum: 'FX_IDC:XPTINRG',
+  palladium: 'FX_IDC:XPDINRG',
+};
+
 export const TICKER_TO_METAL: Record<string, MetalType> = Object.fromEntries(
   Object.entries(METAL_TICKERS).map(([metal, ticker]) => [ticker, metal as MetalType])
 );
@@ -99,9 +106,10 @@ export async function liveQuotesUrl(throttleMs: number): Promise<string> {
 export async function fetchHistory(
   metal: MetalType,
   range: Timeframe,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  symbol: string = METAL_TICKERS[metal]
 ): Promise<HistoryBar[]> {
-  const params = new URLSearchParams({ symbol: METAL_TICKERS[metal], range });
+  const params = new URLSearchParams({ symbol, range });
   const response = await fetch(`${API_BASE}/history?${params}`, {
     signal,
     headers: await authHeaders(),
@@ -154,4 +162,38 @@ export async function fetchIndiaRates(signal?: AbortSignal): Promise<IndiaRatesR
   });
   if (!response.ok) throw new Error(`india-rates failed (${response.status})`);
   return (await response.json()) as IndiaRatesResponse;
+}
+
+export interface AssociationMetalRate {
+  metal: MetalType;
+  basis: 'exchange' | 'derived-spot';
+  perGramPure: number;
+  includesVat?: boolean;
+  sources: string[];
+  basisLabel: string;
+  note: string;
+}
+
+export interface CountryAssociationRates {
+  countryCode: string;
+  countryName: string;
+  currency: string;
+  associationName: string;
+  associationShort: string;
+  metals: Record<MetalType, AssociationMetalRate | null>;
+}
+
+export interface AssociationRatesResponse {
+  countries: Record<string, CountryAssociationRates>;
+  lastPollAt: number;
+  stale: boolean;
+}
+
+export async function fetchAssociationRates(signal?: AbortSignal): Promise<AssociationRatesResponse> {
+  const response = await fetch(`${API_BASE}/association-rates`, {
+    signal,
+    headers: await authHeaders(),
+  });
+  if (!response.ok) throw new Error(`association-rates failed (${response.status})`);
+  return (await response.json()) as AssociationRatesResponse;
 }

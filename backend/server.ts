@@ -1,10 +1,16 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { fetchQuotes } from './server/tradingview/scanner.js';
 import { fetchHistory, isRange, RANGES, type Range } from './server/tradingview/history.js';
 import { buildIndiaRates, DEFAULT_DUTY } from './server/india.js';
+import { buildAssociationRates } from './server/associations.js';
 import { ALL_TICKERS, TICKERS, resolveTicker } from './server/tickers.js';
+import {
+  getWeeklyNewsStatus,
+  startNewsCatchupLoop,
+  triggerWeeklyNewsJob,
+} from './server/news/runner.js';
 import type { Quote } from './server/tradingview/scanner.js';
 
 const POLL_MS = 30_000;
@@ -51,6 +57,8 @@ pollTimer.unref?.(); // don't block graceful Node.js shutdown
 // Heartbeat keeps load-balancer / proxy connections alive.
 const heartbeatTimer = setInterval(() => broadcast(': heartbeat\n\n'), HEARTBEAT_MS);
 heartbeatTimer.unref?.();
+
+startNewsCatchupLoop();
 
 // ── History cache (in-memory, keyed symbol:range) ─────────────────────────────
 
@@ -101,11 +109,21 @@ function getClientIp(c: { req: { header: (h: string) => string | undefined } }):
 
 const app = new Hono();
 
-app.use('*', cors({ origin: '*', allowMethods: ['GET', 'OPTIONS'] }));
+app.use('*', cors({ origin: '*', allowMethods: ['GET', 'POST', 'OPTIONS'] }));
 
-// /token and /health are public; everything else requires a valid short-lived token.
+function isValidCronAuth(authHeader: string | undefined): boolean {
+  const secret = process.env.NEWS_CRON_SECRET;
+  if (!secret || !authHeader) return false;
+  const expected = Buffer.from(`Bearer ${secret}`, 'utf8');
+  const provided = Buffer.from(authHeader, 'utf8');
+  return expected.length === provided.length && timingSafeEqual(expected, provided);
+}
+
+// /token and /health are public; /jobs/* uses Bearer NEWS_CRON_SECRET; everything else uses X-Token.
 app.use('*', async (c, next) => {
-  if (c.req.path === '/health' || c.req.path === '/token') return next();
+  if (c.req.path === '/health' || c.req.path === '/token' || c.req.path.startsWith('/jobs/')) {
+    return next();
+  }
 
   if (isRateLimited(getClientIp(c))) {
     return c.json({ error: 'rate_limited' }, 429);
@@ -129,7 +147,7 @@ app.onError((err, c) => {
 app.get('/', (c) =>
   c.json({
     service: 'metalpricetracker',
-    endpoints: ['/token', '/live-quotes', '/snapshot', '/history', '/india-rates', '/tickers', '/health'],
+    endpoints: ['/token', '/live-quotes', '/snapshot', '/history', '/india-rates', '/association-rates', '/tickers', '/health'],
   })
 );
 
@@ -228,6 +246,28 @@ app.get('/india-rates', (c) => {
   });
 });
 
+app.get('/association-rates', (c) => {
+  const quotes = new Map(Object.entries(latestQuotes));
+  const countries = buildAssociationRates(quotes);
+  const countryParam = c.req.query('country')?.trim().toUpperCase();
+
+  if (countryParam) {
+    const country = countries[countryParam];
+    if (!country) return c.json({ error: 'unknown_country', country: countryParam }, 400);
+    return c.json({
+      country,
+      lastPollAt,
+      stale: consecutiveFailures > 0,
+    });
+  }
+
+  return c.json({
+    countries,
+    lastPollAt,
+    stale: consecutiveFailures > 0,
+  });
+});
+
 app.get('/history', async (c) => {
   const symbol = c.req.query('symbol') ?? 'TVC:GOLD';
   const ticker = resolveTicker(symbol);
@@ -253,6 +293,30 @@ app.get('/history', async (c) => {
     console.error(`[history] ${ticker} ${rangeParam} failed:`, message);
     return c.json({ error: 'history_unavailable', symbol: ticker, range: rangeParam, message }, 502);
   }
+});
+
+app.post('/jobs/weekly-news', (c) => {
+  if (!process.env.NEWS_CRON_SECRET) {
+    return c.json({ error: 'news_cron_secret_not_configured' }, 503);
+  }
+  if (!isValidCronAuth(c.req.header('Authorization'))) {
+    return c.json({ error: 'unauthorized' }, 401);
+  }
+
+  const force = c.req.query('force') === 'true';
+  const res = triggerWeeklyNewsJob(force ? {} : { onlyIfStaleDays: 6 });
+  return c.json(res, 202);
+});
+
+app.get('/jobs/weekly-news/status', (c) => {
+  if (!process.env.NEWS_CRON_SECRET) {
+    return c.json({ error: 'news_cron_secret_not_configured' }, 503);
+  }
+  if (!isValidCronAuth(c.req.header('Authorization'))) {
+    return c.json({ error: 'unauthorized' }, 401);
+  }
+
+  return c.json(getWeeklyNewsStatus());
 });
 
 export default app;

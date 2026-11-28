@@ -5,7 +5,7 @@ import { FALLBACK_SPOT_PRICES } from './services/priceEngine';
 import { EXCHANGE_RATES, COUNTRIES } from './data/countries';
 import { useLiveQuotes } from './hooks/useLiveQuotes';
 import { METAL_TICKERS, TICKER_TO_CURRENCY } from './services/api';
-import { Coins, ShieldCheck, Home, Newspaper, Lightbulb } from 'lucide-react';
+import { Coins, ShieldCheck, Home, Newspaper, Lightbulb, Plane, Gem } from 'lucide-react';
 import './index.css';
 
 function App() {
@@ -13,7 +13,7 @@ function App() {
   const [selectedCurrency, setSelectedCurrency] = useState<CurrencyType>('USD');
   const [activeMetal, setActiveMetal] = useState<MetalType>('gold');
   const [refreshInterval, setRefreshInterval] = useState<number>(60);
-  const [weightUnit, setWeightUnit] = useState<WeightUnit>('oz');
+  const [weightUnit, setWeightUnit] = useState<WeightUnit>('g');
 
   const { quotes, status, lastUpdated, stale, reconnect } = useLiveQuotes(refreshInterval * 1000);
 
@@ -105,13 +105,6 @@ function App() {
     }
   }, []);
 
-  useEffect(() => {
-    const matchingCountry = COUNTRIES.find((c) => c.currency === selectedCurrency);
-    if (matchingCountry && matchingCountry.defaultUnit) {
-      setWeightUnit(matchingCountry.defaultUnit);
-    }
-  }, [selectedCurrency]);
-
   const statusColor =
     status === 'live' && !stale
       ? '#10b981'
@@ -162,6 +155,14 @@ function App() {
           <NavLink to="/" end className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
             <Home size={15} />
             <span>Home</span>
+          </NavLink>
+          <NavLink to="/dubai-vs-india-gold" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+            <Plane size={15} />
+            <span>Dubai vs India</span>
+          </NavLink>
+          <NavLink to="/india-gold-jewellery-calculator" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+            <Gem size={15} />
+            <span>Jewellery Bill</span>
           </NavLink>
           <NavLink to="/news" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
             <Newspaper size={15} />

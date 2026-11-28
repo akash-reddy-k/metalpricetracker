@@ -39,14 +39,14 @@
     <meta property="og:site_name" content="MetalPrices.online" />
 
     <!-- Twitter -->
-    <meta property="twitter:card" content="summary_large_image" />
-    <meta property="twitter:url" content="https://metalprices.online/" />
-    <meta property="twitter:title" content="Gold Price Today | Live Gold, Silver, Platinum Rates" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:url" content="https://metalprices.online/" />
+    <meta name="twitter:title" content="Gold Price Today | Live Gold, Silver, Platinum Rates" />
     <meta
-      property="twitter:description"
+      name="twitter:description"
       content="Track live spot rates for Gold, Silver, Platinum, and Palladium. Free import duty, GST &amp; VAT calculator for 13+ countries."
     />
-    <meta property="twitter:image" content="https://metalprices.online/og-image.png" />
+    <meta name="twitter:image" content="https://metalprices.online/og-image.png" />
 
     <!-- Structured Data: Organization -->
     <script type="application/ld+json">
@@ -97,7 +97,7 @@
           { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://metalprices.online/" },
           { "@type": "ListItem", "position": 2, "name": "India Gold Price", "item": "https://metalprices.online/india/gold/" },
           { "@type": "ListItem", "position": 3, "name": "India Silver Price", "item": "https://metalprices.online/india/silver/" },
-          { "@type": "ListItem", "position": 4, "name": "Blogs", "item": "https://metalprices.online/blogs/" },
+          { "@type": "ListItem", "position": 4, "name": "Weekly Market News", "item": "https://metalprices.online/news/" },
           { "@type": "ListItem", "position": 5, "name": "Investment Tips", "item": "https://metalprices.online/tips/" }
         ]
       }
@@ -259,6 +259,8 @@
 
         <h2 style="font-size: 20px; margin: 20px 0 8px;">Quick Links</h2>
         <ul style="padding-left: 20px;">
+          <li><a href="/dubai-vs-india-gold/" style="color: #60a5fa;">Dubai vs India Gold Price &amp; Customs Duty Calculator</a></li>
+          <li><a href="/india-gold-jewellery-calculator/" style="color: #60a5fa;">India 22K / 24K Gold Jewellery Bill &amp; Making Charges Calculator</a></li>
           <li><a href="/india/gold/" style="color: #60a5fa;">Gold Price in India Today</a></li>
           <li><a href="/india/silver/" style="color: #60a5fa;">Silver Price in India Today</a></li>
           <li><a href="/united-states/gold/" style="color: #60a5fa;">Gold Price in USA</a></li>
@@ -267,7 +269,7 @@
           <li><a href="/germany/gold/" style="color: #60a5fa;">Gold Price in Germany</a></li>
           <li><a href="/japan/gold/" style="color: #60a5fa;">Gold Price in Japan</a></li>
           <li><a href="/australia/gold/" style="color: #60a5fa;">Gold Price in Australia</a></li>
-          <li><a href="/blogs/" style="color: #60a5fa;">Weekly Precious Metals Reports</a></li>
+          <li><a href="/news/" style="color: #60a5fa;">Weekly Precious Metals Market News</a></li>
           <li><a href="/tips/" style="color: #60a5fa;">How Precious Metal Investing Works</a></li>
         </ul>
 
@@ -275,18 +277,20 @@
     </div>
     <script type="module" src="/src/main.tsx"></script>
 
-    <!-- Google Tag deferred — load after the SPA has painted to avoid blocking FCP/LCP -->
+    <!-- Google Tag deferred — only load when a real VITE_GOOGLE_TAG_ID was injected at build time -->
     <script>
       (function() {
+        var tagId = '%VITE_GOOGLE_TAG_ID%';
+        if (!tagId || tagId.indexOf('VITE_GOOGLE_TAG_ID') !== -1) return;
         function loadGtag() {
           var s = document.createElement('script');
-          s.src = 'https://www.googletagmanager.com/gtag/js?id=%VITE_GOOGLE_TAG_ID%';
+          s.src = 'https://www.googletagmanager.com/gtag/js?id=' + encodeURIComponent(tagId);
           s.async = true;
           document.head.appendChild(s);
           window.dataLayer = window.dataLayer || [];
           function gtag() { dataLayer.push(arguments); }
           gtag('js', new Date());
-          gtag('config', '%VITE_GOOGLE_TAG_ID%');
+          gtag('config', tagId);
         }
         if ('requestIdleCallback' in window) {
           requestIdleCallback(loadGtag, { timeout: 3000 });

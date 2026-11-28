@@ -6,5 +6,6 @@ compatibility_date = "2026-08-24"
 BACKEND_URL = "https://api.metalprices.online"
 
 [triggers]
-# Every Sunday at 00:30 UTC (~6:00 AM IST); Cloudflare Cron uses 1-7 or SUN..SAT (0 is invalid)
-crons = ["30 0 * * SUN"]
+# Keep Render awake (every 10 min) + weekly news job every Sunday at 00:30 UTC (~6:00 AM IST).
+# Cloudflare Cron uses 1-7 or SUN..SAT (0 is invalid).
+crons = ["*/10 * * * *", "30 0 * * SUN"]

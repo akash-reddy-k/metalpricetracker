@@ -12,25 +12,38 @@ interface ExecutionContext {
   waitUntil(promise: Promise<unknown>): void;
 }
 
-async function pingBackend(env: Env): Promise<void> {
+const WEEKLY_NEWS_CRON = '30 0 * * SUN';
+
+async function callBackend(env: Env, path: string, init: RequestInit = {}): Promise<void> {
   const base = env.BACKEND_URL.replace(/\/+$/, '');
-  const res = await fetch(`${base}/jobs/weekly-news`, {
-    method: 'POST',
+  const res = await fetch(`${base}${path}`, {
+    ...init,
     headers: {
-      Authorization: `Bearer ${env.NEWS_CRON_SECRET}`,
       'User-Agent': 'metalprices-news-cron/1.0',
+      ...init.headers,
     },
   });
 
   if (!res.ok) {
     const body = await res.text().catch(() => '');
-    throw new Error(`Backend /jobs/weekly-news failed (${res.status}): ${body}`);
+    throw new Error(`Backend ${path} failed (${res.status}): ${body}`);
   }
 }
 
+function runScheduledTask(controller: ScheduledController, env: Env): Promise<void> {
+  if (controller.cron === WEEKLY_NEWS_CRON) {
+    return callBackend(env, '/jobs/weekly-news', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.NEWS_CRON_SECRET}` },
+    });
+  }
+
+  return callBackend(env, '/health');
+}
+
 export default {
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(pingBackend(env));
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(runScheduledTask(controller, env));
   },
 
   async fetch(): Promise<Response> {

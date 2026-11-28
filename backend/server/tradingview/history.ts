@@ -1,7 +1,6 @@
 import { TICKERS } from '../tickers.js';
+import { call, connectTradingViewSocket, decodeFrames, frame, randomId } from './ws.js';
 
-const WS_URL = 'wss://data.tradingview.com/socket.io/websocket?from=chart%2F';
-const ORIGIN = 'https://www.tradingview.com';
 const HISTORY_TIMEOUT_MS = 15000;
 
 export type Range = '24h' | '7d' | '30d' | '1y' | '5y';
@@ -41,68 +40,13 @@ export class HistoryError extends Error {
   }
 }
 
-/** TradingView frames every message as `~m~<byteLength>~m~<payload>`. */
-function frame(payload: string): string {
-  return `~m~${payload.length}~m~${payload}`;
-}
-
-function call(method: string, params: unknown[]): string {
-  return frame(JSON.stringify({ m: method, p: params }));
-}
-
-function randomId(prefix: string): string {
-  return prefix + Math.random().toString(36).slice(2, 14);
-}
-
-interface Socket {
-  send(data: string): void;
-  close(): void;
-  onMessage(handler: (data: string) => void): void;
-  onClose(handler: () => void): void;
-  onError(handler: (err: Error) => void): void;
-}
-
-/**
- * Workers cannot use the WebSocket constructor for outbound connections; it
- * requires an Upgrade fetch. Node has the constructor but no such fetch support.
- */
-async function connect(): Promise<Socket> {
-  const ws = new WebSocket(WS_URL, { headers: { Origin: ORIGIN } } as unknown as string[]);
-  await new Promise<void>((resolve, reject) => {
-    ws.addEventListener('open', () => resolve(), { once: true });
-    ws.addEventListener('error', () => reject(new HistoryError('websocket connect failed')), {
-      once: true,
-    });
-  });
-  return wrap(ws);
-}
-
-function wrap(ws: WebSocket): Socket {
-  return {
-    send: (data) => ws.send(data),
-    close: () => {
-      try {
-        ws.close();
-      } catch {
-        /* already closed */
-      }
-    },
-    onMessage: (handler) =>
-      ws.addEventListener('message', (event: MessageEvent) => {
-        handler(typeof event.data === 'string' ? event.data : String(event.data));
-      }),
-    onClose: (handler) => ws.addEventListener('close', () => handler()),
-    onError: (handler) => ws.addEventListener('error', () => handler(new HistoryError('websocket error'))),
-  };
-}
-
 /** Fetches OHLC bars for an allowlisted ticker over the given range. */
 export async function fetchHistory(ticker: string, range: Range): Promise<Bar[]> {
   const spec = TICKERS[ticker];
   if (!spec) throw new HistoryError(`ticker not allowed: ${ticker}`);
 
   const { resolution, bars: barCount } = RANGES[range];
-  const socket = await connect();
+  const socket = await connectTradingViewSocket((message) => new HistoryError(message));
   const chartSession = randomId('cs_');
   const seriesId = 'sds_1';
   const bars: Bar[] = [];
@@ -130,31 +74,31 @@ export async function fetchHistory(ticker: string, range: Range): Promise<Bar[]>
       );
 
       socket.onMessage((raw) => {
-        const heartbeat = raw.match(/~m~\d+~m~(~h~\d+)/);
-        if (heartbeat) {
-          socket.send(frame(heartbeat[1]));
-          return;
-        }
+        const frames = decodeFrames(raw);
+        for (const part of frames) {
+          if (part.startsWith('~h~')) {
+            socket.send(frame(part));
+            continue;
+          }
 
-        // The first server message carries the session; that is our cue to set up.
-        if (!handshakeDone) {
-          handshakeDone = true;
-          socket.send(call('set_auth_token', ['unauthorized_user_token']));
-          socket.send(call('chart_create_session', [chartSession, '']));
-          socket.send(
-            call('resolve_symbol', [
-              chartSession,
-              'sym_1',
-              `={"symbol":"${ticker}","adjustment":"splits"}`,
-            ])
-          );
-          socket.send(
-            call('create_series', [chartSession, seriesId, 's1', 'sym_1', resolution, barCount, ''])
-          );
-          return;
-        }
+          // The first server message carries the session; that is our cue to set up.
+          if (!handshakeDone) {
+            handshakeDone = true;
+            socket.send(call('set_auth_token', ['unauthorized_user_token']));
+            socket.send(call('chart_create_session', [chartSession, '']));
+            socket.send(
+              call('resolve_symbol', [
+                chartSession,
+                'sym_1',
+                `={"symbol":"${ticker}","adjustment":"splits"}`,
+              ])
+            );
+            socket.send(
+              call('create_series', [chartSession, seriesId, 's1', 'sym_1', resolution, barCount, ''])
+            );
+            continue;
+          }
 
-        for (const part of raw.split(/~m~\d+~m~/).filter(Boolean)) {
           let message: { m?: string; p?: unknown[] };
           try {
             message = JSON.parse(part);

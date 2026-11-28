@@ -1,8 +1,11 @@
 import { TICKERS } from '../tickers.js';
+import { fetchQuotesViaWebSocket } from './wsQuotes.js';
 
 const SCANNER_URL = 'https://scanner.tradingview.com/global/scan';
 const REQUEST_TIMEOUT_MS = 8000;
-const MAX_ATTEMPTS = 3;
+const MAX_TRANSIENT_ATTEMPTS = 2;
+const BASE_429_COOLDOWN_MS = 5 * 60_000;
+const MAX_429_COOLDOWN_MS = 15 * 60_000;
 
 export interface Quote {
   symbol: string;
@@ -16,11 +19,13 @@ export interface Quote {
 
 export class ScannerError extends Error {
   status?: number;
+  retryAfterMs?: number;
 
-  constructor(message: string, status?: number) {
+  constructor(message: string, status?: number, retryAfterMs?: number) {
     super(message);
     this.name = 'ScannerError';
     this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -31,11 +36,29 @@ interface ScanItem {
 
 const COLUMNS = ['close', 'change', 'change_abs', 'update_mode'] as const;
 
-function isRetryable(err: unknown): boolean {
-  if (err instanceof ScannerError && err.status) {
-    return err.status >= 500 || err.status === 429;
+let scannerCooldownUntil = 0;
+let consecutiveRateLimits = 0;
+
+function parseRetryAfterMs(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return Math.min(Math.max(seconds * 1000, 60_000), 30 * 60_000);
   }
-  return true; // network/abort errors are worth another try
+  const timestamp = Date.parse(header);
+  if (Number.isFinite(timestamp)) {
+    const delta = timestamp - Date.now();
+    if (delta > 0) return Math.min(Math.max(delta, 60_000), 30 * 60_000);
+  }
+  return undefined;
+}
+
+function isTransientError(err: unknown): boolean {
+  if (err instanceof ScannerError && err.status) {
+    // Never rapidly retry 429; hammering extends shared-IP rate-limit windows.
+    return err.status >= 500;
+  }
+  return true; // network/abort errors are worth one retry
 }
 
 async function scanOnce(tickers: string[]): Promise<Quote[]> {
@@ -47,14 +70,19 @@ async function scanOnce(tickers: string[]): Promise<Quote[]> {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+        Origin: 'https://www.tradingview.com',
+        Referer: 'https://www.tradingview.com/',
+        'User-Agent':
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       },
       body: JSON.stringify({ symbols: { tickers }, columns: COLUMNS }),
       signal: controller.signal,
     });
 
     if (!response.ok) {
-      throw new ScannerError(`scanner returned ${response.status}`, response.status);
+      const retryAfterMs =
+        response.status === 429 ? parseRetryAfterMs(response.headers.get('retry-after')) : undefined;
+      throw new ScannerError(`scanner returned ${response.status}`, response.status, retryAfterMs);
     }
 
     const body = (await response.json()) as { data?: ScanItem[] };
@@ -90,21 +118,60 @@ async function scanOnce(tickers: string[]): Promise<Quote[]> {
   }
 }
 
-/** Fetches quotes with bounded retries and exponential backoff. Throws if every attempt fails. */
-export async function fetchQuotes(tickers: string[]): Promise<Quote[]> {
-  if (tickers.length === 0) return [];
-
+async function fetchFromScanner(tickers: string[]): Promise<Quote[]> {
   let lastError: unknown;
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+  for (let attempt = 0; attempt < MAX_TRANSIENT_ATTEMPTS; attempt++) {
     try {
-      return await scanOnce(tickers);
+      const quotes = await scanOnce(tickers);
+      consecutiveRateLimits = 0;
+      scannerCooldownUntil = 0;
+      return quotes;
     } catch (err) {
       lastError = err;
-      if (!isRetryable(err) || attempt === MAX_ATTEMPTS - 1) break;
+      if (!isTransientError(err) || attempt === MAX_TRANSIENT_ATTEMPTS - 1) break;
       const backoff = 300 * 2 ** attempt + Math.random() * 200;
       await new Promise((resolve) => setTimeout(resolve, backoff));
     }
   }
 
   throw lastError instanceof Error ? lastError : new ScannerError(String(lastError));
+}
+
+/**
+ * Fetches quotes from TradingView's HTTP scanner, backing off on 429 rate limits
+ * and falling back to TradingView's chart WebSocket quote session when the
+ * scanner endpoint is rate-limited or unavailable.
+ */
+export async function fetchQuotes(tickers: string[]): Promise<Quote[]> {
+  if (tickers.length === 0) return [];
+
+  if (Date.now() < scannerCooldownUntil) {
+    return fetchQuotesViaWebSocket(tickers);
+  }
+
+  try {
+    return await fetchFromScanner(tickers);
+  } catch (err) {
+    if (err instanceof ScannerError && err.status === 429) {
+      consecutiveRateLimits++;
+      const exponent = Math.min(consecutiveRateLimits - 1, 2);
+      const cooldownMs =
+        err.retryAfterMs ?? Math.min(BASE_429_COOLDOWN_MS * 2 ** exponent, MAX_429_COOLDOWN_MS);
+      scannerCooldownUntil = Date.now() + cooldownMs;
+      console.warn(
+        `[scanner] rate-limited (429); backing off HTTP scanner for ${Math.round(cooldownMs / 1000)}s and falling back to WebSocket quotes`
+      );
+    } else {
+      console.warn(
+        '[scanner] HTTP scanner failed; falling back to WebSocket quotes:',
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+
+    try {
+      return await fetchQuotesViaWebSocket(tickers);
+    } catch (wsErr) {
+      throw err instanceof Error ? err : wsErr instanceof Error ? wsErr : new ScannerError(String(wsErr));
+    }
+  }
 }

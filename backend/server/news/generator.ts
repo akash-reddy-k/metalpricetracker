@@ -1,4 +1,5 @@
-const SCANNER_URL = 'https://scanner.tradingview.com/global/scan';
+import { fetchQuotes } from '../tradingview/scanner.js';
+
 const METALS = ['gold', 'silver', 'platinum', 'palladium'] as const;
 export type Metal = (typeof METALS)[number];
 
@@ -59,31 +60,6 @@ const MACRO_TICKERS = {
   us10y: 'TVC:US10Y',
   crude: 'NYMEX:CL1!',
 } as const;
-
-async function fetchScan(tickers: string[]): Promise<Record<string, ScanQuote>> {
-  const res = await fetch(SCANNER_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
-    },
-    body: JSON.stringify({ symbols: { tickers }, columns: ['close', 'change'] }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!res.ok) throw new Error(`Scanner returned ${res.status}`);
-
-  const body = (await res.json()) as { data?: { s: string; d: (number | string | null)[] }[] };
-  if (!Array.isArray(body?.data)) throw new Error('Scanner response missing data array');
-
-  const out: Record<string, ScanQuote> = {};
-  for (const item of body.data) {
-    if (!item?.s || !Array.isArray(item.d)) continue;
-    const price = Number(item.d[0]);
-    if (!Number.isFinite(price) || price <= 0) continue;
-    out[item.s] = { price, changePct: Number(item.d[1]) || 0 };
-  }
-  return out;
-}
 
 function formatUSD(n: number): string {
   return new Intl.NumberFormat('en-US', {
@@ -440,7 +416,10 @@ export async function generateWeeklyArticle(options: {
   geminiModel?: string;
 }): Promise<NewsArticle> {
   const allTickers = [...Object.values(METAL_TICKERS), ...Object.values(MACRO_TICKERS)];
-  const quotes = await fetchScan(allTickers);
+  const rawQuotes = await fetchQuotes(allTickers, { allowUnlisted: true });
+  const quotes: Record<string, ScanQuote> = Object.fromEntries(
+    rawQuotes.map((q) => [q.symbol, { price: q.price, changePct: q.changePercent }])
+  );
   const data = buildMarketData(quotes, options.previousArticle);
 
   const geminiBody = await generateWithGemini(

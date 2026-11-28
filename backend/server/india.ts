@@ -16,7 +16,7 @@ export interface DutyConfig {
   gstPercent: number;
 }
 
-export const DEFAULT_DUTY: DutyConfig = { importDutyPercent: 6, gstPercent: 3 };
+export const DEFAULT_DUTY: DutyConfig = { importDutyPercent: 15, gstPercent: 3 };
 
 export const GOLD_KARATS = [24, 22, 20, 18, 16, 14, 12, 10] as const;
 export const SILVER_PURITIES = [

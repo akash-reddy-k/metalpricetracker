@@ -126,11 +126,9 @@ const COUNTRY_SPECS: CountryAssociationSpec[] = [
           note: '24K reference rate derived from MCX gold futures plus the typical IBJA bullion association premium (0.22%). Indicative, before 3% GST and making charges.',
         },
         fallback: {
-          dutyPercent: 6,
-          vatMultiplier: 1.03,
-          includesVat: true,
-          basisLabel: 'Spot + 6% duty + 3% GST',
-          note: 'Derived from international spot with 6% import duty and 3% GST because MCX gold futures are currently unavailable.',
+          dutyPercent: 15.0,
+          basisLabel: 'Spot + 15% import duty',
+          note: 'Derived from international spot with 15% import duty (before 3% GST) because MCX gold futures are currently unavailable.',
         },
       },
       silver: {
@@ -142,11 +140,9 @@ const COUNTRY_SPECS: CountryAssociationSpec[] = [
           note: '999-fine reference rate derived from MCX silver futures plus the typical IBJA bullion association premium (0.37%). Indicative, before 3% GST and dealer markup.',
         },
         fallback: {
-          dutyPercent: 6,
-          vatMultiplier: 1.03,
-          includesVat: true,
-          basisLabel: 'Spot + 6% duty + 3% GST',
-          note: 'Derived from international spot with 6% import duty and 3% GST because MCX silver futures are currently unavailable.',
+          dutyPercent: 15.0,
+          basisLabel: 'Spot + 15% import duty',
+          note: 'Derived from international spot with 15% import duty (before 3% GST) because MCX silver futures are currently unavailable.',
         },
       },
       platinum: {

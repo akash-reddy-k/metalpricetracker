@@ -10,7 +10,7 @@ type UnitKey = 'g' | 'pavan' | 'tola';
 type MakingMode = 'percent' | 'per-gram';
 
 const KARATS: Record<KaratKey, { label: string; purity: number }> = {
-  '24K': { label: '24K (99.9% Fine)', purity: 0.999 },
+  '24K': { label: '24K (99.99% Pure)', purity: 1 },
   '22K': { label: '22K (91.6% Standard Jewellery)', purity: 0.916 },
   '18K': { label: '18K (75.0% Studded / Daily)', purity: 0.75 },
   '14K': { label: '14K (58.3% Lightweight)', purity: 0.583 },
@@ -161,14 +161,30 @@ const IndiaJewelleryCalculatorPage: React.FC = () => {
             <div className="two-col-inputs">
               <div className="input-group">
                 <label htmlFor="ind-jewel-weight">Net Gold Weight</label>
-                <input
-                  id="ind-jewel-weight"
-                  type="number"
-                  min="0.1"
-                  step="0.5"
-                  value={weight || ''}
-                  onChange={(e) => setWeight(parseFloat(e.target.value) || 0)}
-                />
+                <div className="weight-input-row">
+                  <input
+                    id="ind-jewel-weight"
+                    type="number"
+                    min="0.1"
+                    step="0.5"
+                    value={weight || ''}
+                    onChange={(e) => setWeight(parseFloat(e.target.value) || 0)}
+                  />
+                  {unit === 'g' && (
+                    <div className="preset-chips">
+                      {[1, 4, 8, 10, 20].map((g) => (
+                        <button
+                          key={g}
+                          type="button"
+                          className={`tf-btn ${weight === g ? 'active' : ''}`}
+                          onClick={() => setWeight(g)}
+                        >
+                          {g}g
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
               <div className="input-group">
                 <label htmlFor="ind-jewel-unit">Unit</label>
@@ -268,6 +284,7 @@ const IndiaJewelleryCalculatorPage: React.FC = () => {
             </div>
 
             <div className="cost-breakdown" style={{ marginTop: '14px' }}>
+              <div className="cost-section-label">Itemized Jeweller Bill</div>
               <div className="cost-row">
                 <span>Applied {karat} Rate (per gram)</span>
                 <span>{formatInr(bill.karatRate)} / g</span>
@@ -285,9 +302,11 @@ const IndiaJewelleryCalculatorPage: React.FC = () => {
                 <span>+{formatInr(bill.grossMaking)}</span>
               </div>
               {bill.makingDiscount > 0 && (
-                <div className="cost-row" style={{ color: 'var(--up-green)' }}>
+                <div className="cost-row">
                   <span>Making Charge Discount ({makingDiscountPct}%)</span>
-                  <span>-{formatInr(bill.makingDiscount)}</span>
+                  <span style={{ color: 'var(--up-green)' }}>
+                    -{formatInr(bill.makingDiscount)}
+                  </span>
                 </div>
               )}
               {bill.extra > 0 && (

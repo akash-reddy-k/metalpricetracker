@@ -189,24 +189,28 @@ export const COUNTRIES: CountryTaxConfig[] = [
 
 export const PURITY_OPTIONS: Record<MetalType, PurityOption[]> = {
   gold: [
-    { value: 0.999, label: '24K (99.9% - Fine)' },
+    { value: 1, label: '24K (99.99% - Pure Spot)' },
+    { value: 0.999, label: '24K (99.9% - Bullion)' },
     { value: 0.916, label: '22K (91.6% - Crown Gold)' },
     { value: 0.75, label: '18K (75.0% - Standard)' },
     { value: 0.583, label: '14K (58.3%)' },
     { value: 0.417, label: '10K (41.7%)' },
   ],
   silver: [
+    { value: 1, label: 'Fine Silver (99.99% - Pure Spot)' },
     { value: 0.999, label: 'Fine Silver (99.9%)' },
     { value: 0.958, label: 'Britannia Silver (95.8%)' },
     { value: 0.925, label: 'Sterling Silver (92.5%)' },
     { value: 0.9, label: 'Coin Silver (90.0%)' },
   ],
   platinum: [
+    { value: 1, label: 'Fine Platinum (99.99% - Pure Spot)' },
     { value: 0.999, label: 'Fine Platinum (99.9%)' },
     { value: 0.95, label: 'Platinum 950 (95.0%)' },
     { value: 0.9, label: 'Platinum 900 (90.0%)' },
   ],
   palladium: [
+    { value: 1, label: 'Fine Palladium (99.99% - Pure Spot)' },
     { value: 0.999, label: 'Fine Palladium (99.9%)' },
     { value: 0.95, label: 'Palladium 950 (95.0%)' },
   ],

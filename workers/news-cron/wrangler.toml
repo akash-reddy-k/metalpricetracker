@@ -1,0 +1,10 @@
+name = "metalprices-news-cron"
+main = "index.ts"
+compatibility_date = "2026-08-24"
+
+[vars]
+BACKEND_URL = "https://api.metalprices.online"
+
+[triggers]
+# Every Sunday at 00:30 UTC (~6:00 AM IST)
+crons = ["30 0 * * 0"]

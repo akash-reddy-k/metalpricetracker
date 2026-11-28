@@ -8,6 +8,10 @@
 # module, threw a syntax error, and React never mounted.
 /assets/*  /404.html  404
 
+# Legacy /blogs route was renamed to /news/ — 301 redirect so existing links & crawl hits do not 404.
+/blogs    /news/  301
+/blogs/*  /news/  301
+
 # NOTE: there is intentionally no `/* /index.html 200` SPA fallback. Every real
 # route is pre-rendered to a static index.html by scripts/generate-pages.ts, so
 # no fallback is needed for valid URLs. Cloudflare Pages automatically serves the

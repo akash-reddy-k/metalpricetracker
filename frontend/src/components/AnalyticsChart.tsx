@@ -1,9 +1,18 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import type { MetalType, CurrencyType, CountryTaxConfig, WeightUnit } from '../types/metals';
-import { COUNTRIES, CURRENCY_SYMBOLS, isGoldVatExempt } from '../data/countries';
-import { WEIGHT_CONVERSIONS } from '../services/priceEngine';
+import {
+  COUNTRIES,
+  CURRENCY_SYMBOLS,
+  getMetalImportDuty,
+  getMetalVatGst,
+  isGoldVatExempt,
+} from '../data/countries';
+import { GRAMS_PER_TROY_OZ, WEIGHT_CONVERSIONS } from '../services/priceEngine';
+import { METAL_INR_GRAM_TICKERS } from '../services/api';
 import { usePriceHistory } from '../hooks/usePriceHistory';
 import { TrendingUp, Percent, ArrowLeftRight, Layers } from 'lucide-react';
+
+const INDIA_IMPORT_DUTY_MULTIPLIER = 1.15;
 
 interface AnalyticsChartProps {
   activeMetal: MetalType;
@@ -48,7 +57,7 @@ const AnalyticsChart: React.FC<AnalyticsChartProps> = ({
   // Country comparison selection (Default A: India/IN, Default B: US)
   const [countryACode, setCountryACode] = useState<string>('IN');
   const [countryBCode, setCountryBCode] = useState<string>('US');
-  const [compareEnabled, setCompareEnabled] = useState<boolean>(true);
+  const [compareEnabled, setCompareEnabled] = useState<boolean>(false);
 
   // Tooltip tracking
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
@@ -57,11 +66,16 @@ const AnalyticsChart: React.FC<AnalyticsChartProps> = ({
   const countryA = COUNTRIES.find((c) => c.code === countryACode) || COUNTRIES[0];
   const countryB = COUNTRIES.find((c) => c.code === countryBCode) || COUNTRIES[1];
 
-  // Real OHLC closes for the active metal, in USD per troy ounce.
-  const { points: historyData, loading: historyLoading, error: historyError } = usePriceHistory(
-    activeMetal,
-    timeframe
-  );
+  const isInrActive = selectedCurrency === 'INR';
+
+  // Real OHLC closes: native INR/gram (FX_IDC:*INRG) when INR is active, else USD/oz.
+  const {
+    points: historyData,
+    currency: historyCurrency,
+    unit: historyUnit,
+    loading: historyLoading,
+    error: historyError,
+  } = usePriceHistory(activeMetal, timeframe, selectedCurrency);
 
   // Dynamic formula to calculate total retail markup / duty / VAT localized cost
   const getFinalPriceInActiveCurrency = useCallback(
@@ -74,11 +88,11 @@ const AnalyticsChart: React.FC<AnalyticsChartProps> = ({
       const rawValueCountry = spotPriceCountry * 0.999;
 
       // 3. Import duty
-      const importDuty = rawValueCountry * (country.importDuty / 100);
+      const importDuty = rawValueCountry * (getMetalImportDuty(country, activeMetal) / 100);
 
       // 4. VAT/GST
       const isExempt = activeMetal === 'gold' && isGoldVatExempt(country.code);
-      const vatPercent = isExempt ? 0 : country.vatGst;
+      const vatPercent = isExempt ? 0 : getMetalVatGst(country, activeMetal);
       const vatGst = (rawValueCountry + importDuty) * (vatPercent / 100);
 
       // 5. Dealer premium
@@ -104,44 +118,62 @@ const AnalyticsChart: React.FC<AnalyticsChartProps> = ({
 
     const activeRate = exchangeRates[selectedCurrency];
     const unitMultiplier = WEIGHT_CONVERSIONS[weightUnit];
+    const gramsPerUnit = unitMultiplier * GRAMS_PER_TROY_OZ;
+    const isNativeInrGram = historyCurrency === 'INR' && historyUnit === 'g';
 
     const series = [...historyData];
-    const livePrice = spotPrices[activeMetal];
-    if (livePrice > 0 && spotPrices.timestamp > 0) {
-      series.push({ timestamp: spotPrices.timestamp, price: livePrice });
+    const livePriceUsdOz = spotPrices[activeMetal];
+    if (livePriceUsdOz > 0 && spotPrices.timestamp > 0) {
+      const livePointPrice = isNativeInrGram
+        ? (livePriceUsdOz * exchangeRates.INR) / GRAMS_PER_TROY_OZ
+        : livePriceUsdOz;
+      series.push({ timestamp: spotPrices.timestamp, price: livePointPrice });
     }
 
-    return series.map((pt) => ({
-      timestamp: pt.timestamp,
-      spotPrice: pt.price * activeRate * unitMultiplier,
-      priceA: getFinalPriceInActiveCurrency(pt.price, countryA) * unitMultiplier,
-      priceB: compareEnabled
-        ? getFinalPriceInActiveCurrency(pt.price, countryB) * unitMultiplier
-        : 0,
-    }));
+    return series.map((pt) => {
+      const spotPrice = isNativeInrGram
+        ? pt.price * gramsPerUnit * (isInrActive ? 1 : activeRate / exchangeRates.INR)
+        : pt.price * activeRate * unitMultiplier;
+
+      const displayPrice = isInrActive ? spotPrice * INDIA_IMPORT_DUTY_MULTIPLIER : spotPrice;
+
+      if (!compareEnabled) {
+        return {
+          timestamp: pt.timestamp,
+          spotPrice,
+          displayPrice,
+          priceA: 0,
+          priceB: 0,
+        };
+      }
+
+      const spotUsdPerOz = isNativeInrGram
+        ? (pt.price * GRAMS_PER_TROY_OZ) / exchangeRates.INR
+        : pt.price;
+
+      return {
+        timestamp: pt.timestamp,
+        spotPrice,
+        displayPrice,
+        priceA: getFinalPriceInActiveCurrency(spotUsdPerOz, countryA) * unitMultiplier,
+        priceB: getFinalPriceInActiveCurrency(spotUsdPerOz, countryB) * unitMultiplier,
+      };
+    });
   }, [
     historyData,
+    historyCurrency,
+    historyUnit,
     spotPrices,
     countryA,
     countryB,
     compareEnabled,
     activeMetal,
     selectedCurrency,
+    isInrActive,
     weightUnit,
     exchangeRates,
     getFinalPriceInActiveCurrency,
   ]);
-
-  // Chart bounds & scales
-  const chartWidth = 780;
-  const chartHeight = 280;
-  const paddingLeft = 60;
-  const paddingRight = 20;
-  const paddingTop = 20;
-  const paddingBottom = 40;
-
-  const innerWidth = chartWidth - paddingLeft - paddingRight;
-  const innerHeight = chartHeight - paddingTop - paddingBottom;
 
   // Find min/max values to scale Y-axis
   const { minY, maxY } = useMemo(() => {
@@ -149,8 +181,13 @@ const AnalyticsChart: React.FC<AnalyticsChartProps> = ({
     let max = -Infinity;
 
     chartPoints.forEach((pt) => {
-      min = Math.min(min, pt.spotPrice, pt.priceA, compareEnabled ? pt.priceB : pt.spotPrice);
-      max = Math.max(max, pt.spotPrice, pt.priceA, compareEnabled ? pt.priceB : pt.spotPrice);
+      if (compareEnabled) {
+        min = Math.min(min, pt.priceA, pt.priceB);
+        max = Math.max(max, pt.priceA, pt.priceB);
+      } else {
+        min = Math.min(min, pt.displayPrice);
+        max = Math.max(max, pt.displayPrice);
+      }
     });
 
     // Keep the scale finite while history is loading or when every point is
@@ -164,6 +201,39 @@ const AnalyticsChart: React.FC<AnalyticsChartProps> = ({
     };
   }, [chartPoints, compareEnabled]);
 
+  const activeSymbol = CURRENCY_SYMBOLS[selectedCurrency];
+
+  const formatYTick = useCallback(
+    (val: number) => {
+      if (maxY < 10) {
+        return val.toLocaleString(undefined, {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+      }
+      if (maxY < 100) {
+        return val.toLocaleString(undefined, {
+          minimumFractionDigits: 1,
+          maximumFractionDigits: 1,
+        });
+      }
+      return Math.round(val).toLocaleString();
+    },
+    [maxY]
+  );
+
+  // Chart bounds & scales
+  const chartWidth = 780;
+  const chartHeight = 280;
+  const maxTickLabel = `${activeSymbol}${formatYTick(maxY)}`;
+  const paddingLeft = Math.max(60, Math.min(110, maxTickLabel.length * 7 + 16));
+  const paddingRight = 20;
+  const paddingTop = 20;
+  const paddingBottom = 40;
+
+  const innerWidth = chartWidth - paddingLeft - paddingRight;
+  const innerHeight = chartHeight - paddingTop - paddingBottom;
+
   // Project points into SVG viewport coordinates
   const svgCoords = useMemo(() => {
     if (chartPoints.length === 0) return [];
@@ -172,16 +242,18 @@ const AnalyticsChart: React.FC<AnalyticsChartProps> = ({
       const span = chartPoints.length - 1;
       const x = paddingLeft + (span > 0 ? index / span : 0) * innerWidth;
 
-      const ySpot =
-        paddingTop + innerHeight - ((pt.spotPrice - minY) / (maxY - minY)) * innerHeight;
-      const yA = paddingTop + innerHeight - ((pt.priceA - minY) / (maxY - minY)) * innerHeight;
+      const yDisplay =
+        paddingTop + innerHeight - ((pt.displayPrice - minY) / (maxY - minY)) * innerHeight;
+      const yA = compareEnabled
+        ? paddingTop + innerHeight - ((pt.priceA - minY) / (maxY - minY)) * innerHeight
+        : yDisplay;
       const yB = compareEnabled
         ? paddingTop + innerHeight - ((pt.priceB - minY) / (maxY - minY)) * innerHeight
-        : ySpot;
+        : yDisplay;
 
-      return { x, ySpot, yA, yB, ...pt };
+      return { x, yDisplay, yA, yB, ...pt };
     });
-  }, [chartPoints, minY, maxY, innerWidth, innerHeight, compareEnabled]);
+  }, [chartPoints, minY, maxY, paddingLeft, innerWidth, innerHeight, compareEnabled]);
 
   // Path generators
   const getLinePath = (coords: Array<{ x: number; y: number }>) => {
@@ -238,8 +310,6 @@ const AnalyticsChart: React.FC<AnalyticsChartProps> = ({
     return ticks;
   }, [minY, maxY]);
 
-  const activeSymbol = CURRENCY_SYMBOLS[selectedCurrency];
-
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
@@ -279,6 +349,11 @@ const AnalyticsChart: React.FC<AnalyticsChartProps> = ({
         <div className="panel-title">
           <TrendingUp size={20} className="glow-purple-text" />
           <h2>Interactive Analytics Dashboard</h2>
+          <span className="chart-unit-badge">
+            {isInrActive && !compareEnabled
+              ? `🇮🇳 INR / ${weightUnit} • +15% Duty`
+              : `${selectedCurrency} / ${weightUnit}`}
+          </span>
         </div>
         <div className="timeframe-toggles">
           {TIMEFRAMES.map((tf) => (
@@ -428,7 +503,7 @@ const AnalyticsChart: React.FC<AnalyticsChartProps> = ({
                   fontFamily="var(--mono)"
                 >
                   {activeSymbol}
-                  {Math.round(val).toLocaleString()}
+                  {formatYTick(val)}
                 </text>
               </g>
             );
@@ -461,15 +536,15 @@ const AnalyticsChart: React.FC<AnalyticsChartProps> = ({
             );
           })}
 
-          {/* Base Spot Price Line */}
+          {/* Base Spot / Indian Price Line */}
           {!compareEnabled && (
             <>
               <path
-                d={getAreaPath(svgCoords.map((c) => ({ x: c.x, y: c.ySpot })))}
+                d={getAreaPath(svgCoords.map((c) => ({ x: c.x, y: c.yDisplay })))}
                 fill="url(#area-grad)"
               />
               <path
-                d={getLinePath(svgCoords.map((c) => ({ x: c.x, y: c.ySpot })))}
+                d={getLinePath(svgCoords.map((c) => ({ x: c.x, y: c.yDisplay })))}
                 fill="none"
                 stroke={metalColor}
                 strokeWidth="2.5"
@@ -532,7 +607,7 @@ const AnalyticsChart: React.FC<AnalyticsChartProps> = ({
               {!compareEnabled && (
                 <circle
                   cx={hoveredPoint.x}
-                  cy={hoveredPoint.ySpot}
+                  cy={hoveredPoint.yDisplay}
                   r="5"
                   fill={metalColor}
                   stroke="var(--bg)"
@@ -582,19 +657,19 @@ const AnalyticsChart: React.FC<AnalyticsChartProps> = ({
             </div>
             <div className="tooltip-divider"></div>
 
-            <div className="tooltip-row spot">
-              <span>Spot Price ({weightUnit}):</span>
-              <strong>
-                {activeSymbol}
-                {hoveredPoint.spotPrice.toLocaleString(undefined, {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
-              </strong>
-            </div>
-
             {compareEnabled ? (
               <>
+                <div className="tooltip-row spot">
+                  <span>Spot Price ({weightUnit}):</span>
+                  <strong>
+                    {activeSymbol}
+                    {hoveredPoint.spotPrice.toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </strong>
+                </div>
+
                 <div className="tooltip-row country-a-val">
                   <span>
                     {countryA.flag} {countryA.name} ({weightUnit}):
@@ -659,14 +734,41 @@ const AnalyticsChart: React.FC<AnalyticsChartProps> = ({
                   );
                 })()}
               </>
+            ) : isInrActive ? (
+              <>
+                <div className="tooltip-row">
+                  <span style={{ color: metalColor }}>
+                    🇮🇳 Indian Price (+15% / {weightUnit}):
+                  </span>
+                  <strong style={{ color: metalColor }}>
+                    {activeSymbol}
+                    {hoveredPoint.displayPrice.toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </strong>
+                </div>
+                <div className="tooltip-row spot">
+                  <span>
+                    {METAL_INR_GRAM_TICKERS[activeMetal].replace('FX_IDC:', '')} Spot ({weightUnit}):
+                  </span>
+                  <strong>
+                    {activeSymbol}
+                    {hoveredPoint.spotPrice.toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </strong>
+                </div>
+              </>
             ) : (
-              <div className="tooltip-row">
+              <div className="tooltip-row spot">
                 <span style={{ color: metalColor }}>
-                  {activeMetal.toUpperCase()} ({weightUnit}):
+                  {activeMetal.toUpperCase()} Spot ({weightUnit}):
                 </span>
-                <strong>
+                <strong style={{ color: metalColor }}>
                   {activeSymbol}
-                  {hoveredPoint.priceA.toLocaleString(undefined, {
+                  {hoveredPoint.displayPrice.toLocaleString(undefined, {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })}
@@ -689,14 +791,15 @@ const AnalyticsChart: React.FC<AnalyticsChartProps> = ({
             </h4>
             <p>
               Under current policies, {countryA.name} imposes an import duty of{' '}
-              {countryA.importDuty}% and a local tax of{' '}
+              {getMetalImportDuty(countryA, activeMetal)}% and a local tax of{' '}
               {isGoldVatExempt(countryA.code) && activeMetal === 'gold'
                 ? '0% (Gold exempt)'
-                : `${countryA.vatGst}%`}
-              . In comparison, {countryB.name} has a duty of {countryB.importDuty}% and local tax of{' '}
+                : `${getMetalVatGst(countryA, activeMetal)}%`}
+              . In comparison, {countryB.name} has a duty of{' '}
+              {getMetalImportDuty(countryB, activeMetal)}% and local tax of{' '}
               {isGoldVatExempt(countryB.code) && activeMetal === 'gold'
                 ? '0% (Gold exempt)'
-                : `${countryB.vatGst}%`}
+                : `${getMetalVatGst(countryB, activeMetal)}%`}
               . This causes a persistent price gap between physical metal retail quotes in these
               countries.
             </p>

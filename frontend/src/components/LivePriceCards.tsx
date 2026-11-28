@@ -3,35 +3,8 @@ import { Link } from 'react-router-dom';
 import type { SpotPrices, MetalType, CurrencyType, WeightUnit } from '../types/metals';
 import { getPricePerUnit, WEIGHT_CONVERSIONS, GRAMS_PER_TROY_OZ } from '../services/priceEngine';
 import { COUNTRIES, countrySlug, getMetalImportDuty } from '../data/countries';
-import { useIndiaRates } from '../hooks/useIndiaRates';
-import type { IndiaRatesResponse } from '../services/api';
+import { useAssociationRates, getFreshAssociationRate } from '../hooks/useAssociationRates';
 import { Sparkles, Activity, ArrowUpRight } from 'lucide-react';
-
-/** Beyond this the MCX anchor is too old to publish as a current rate. */
-const MAX_RATE_AGE_MS = 5 * 60_000;
-
-/**
- * Indian bullion association rates track MCX futures, not international spot, so
- * for gold and silver we publish the server's MCX-anchored number instead of
- * re-deriving it from spot plus a flat duty percentage — the latter understates
- * the domestic rate by ~1.5% on gold and ~4% on silver, and no single duty
- * percentage fits both metals.
- *
- * Returns the 24K / 999-fine reference price per gram, or null when the anchor
- * is unavailable or stale and the caller should fall back to spot plus duty.
- */
-function associationPerGram(
-  rates: IndiaRatesResponse | null,
-  metal: MetalType
-): number | null {
-  if (!rates || rates.stale) return null;
-  if (Date.now() - rates.lastPollAt > MAX_RATE_AGE_MS) return null;
-
-  const rate = metal === 'gold' ? rates.gold : metal === 'silver' ? rates.silver : null;
-  if (!rate || rate.basis !== 'mcx') return null;
-
-  return rate.perGramPure;
-}
 
 interface LivePriceCardsProps {
   prices: SpotPrices;
@@ -117,7 +90,7 @@ export const LivePriceCards: React.FC<LivePriceCardsProps> = ({
 
   const currencyRate = exchangeRates[selectedCurrency];
   const currentCountry = COUNTRIES.find((c) => c.currency === selectedCurrency) || COUNTRIES[0];
-  const indiaRates = useIndiaRates(selectedCurrency === 'INR');
+  const associationRates = useAssociationRates();
 
   useEffect(() => {
     if (!previousPrices.current) {
@@ -204,8 +177,9 @@ export const LivePriceCards: React.FC<LivePriceCardsProps> = ({
         const dutyPercent = getMetalImportDuty(currentCountry, metal);
         const importDutyVal = baseSpotPriceTarget * (dutyPercent / 100);
 
-        // Prefer the MCX-anchored association rate where we have one.
-        const perGramPure = associationPerGram(indiaRates, metal);
+        // Prefer the country's local market association rate where available.
+        const assocRate = getFreshAssociationRate(associationRates, currentCountry.code, metal);
+        const perGramPure = assocRate ? assocRate.perGramPure : null;
         const localPrice =
           perGramPure !== null
             ? perGramPure * WEIGHT_CONVERSIONS[weightUnit] * GRAMS_PER_TROY_OZ
@@ -265,8 +239,8 @@ export const LivePriceCards: React.FC<LivePriceCardsProps> = ({
                   minHeight: '24px',
                 }}
                 title={
-                  perGramPure !== null
-                    ? `${details.name} 24K / 999-fine reference rate for India, derived from MCX futures plus the typical bullion association premium. Indicative, and before GST, making charges and dealer markup.`
+                  assocRate
+                    ? assocRate.note
                     : `This is the spot price of ${details.name} in ${selectedCurrency} including ${currentCountry.name}'s import duty (${dutyPercent}%) but before local VAT/GST and dealer markup.`
                 }
               >
@@ -275,7 +249,7 @@ export const LivePriceCards: React.FC<LivePriceCardsProps> = ({
                 >
                   <span style={{ fontSize: '15px' }}>{currentCountry.flag}</span>
                   <span style={{ fontSize: '15px', fontWeight: '600', color: '#fff' }}>
-                    {perGramPure !== null ? 'Bullion Rate (24K/999)' : 'Local Spot (Duty Paid)'}
+                    {assocRate ? `${assocRate.associationShort} Rate` : 'Local Spot (Duty Paid)'}
                   </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
@@ -353,13 +327,13 @@ export const LivePriceCards: React.FC<LivePriceCardsProps> = ({
                   minHeight: '20px',
                 }}
                 title={
-                  perGramPure !== null
-                    ? 'Calculation: MCX futures settlement plus the typical bullion association premium, scaled to the selected weight unit.'
+                  assocRate
+                    ? `${assocRate.associationName}: ${assocRate.note}`
                     : `Calculation: Base spot value (${new Intl.NumberFormat(undefined, { style: 'currency', currency: selectedCurrency }).format(baseSpotPriceTarget)}) + ${dutyPercent}% Import Duty (${new Intl.NumberFormat(undefined, { style: 'currency', currency: selectedCurrency }).format(importDutyVal)})`
                 }
               >
                 <span style={{ marginRight: '8px' }}>
-                  {perGramPure !== null ? 'Basis' : 'Base (converted)'}
+                  {assocRate ? 'Basis' : 'Base (converted)'}
                 </span>
                 <span
                   style={{
@@ -369,8 +343,8 @@ export const LivePriceCards: React.FC<LivePriceCardsProps> = ({
                     flexShrink: 0,
                   }}
                 >
-                  {perGramPure !== null ? (
-                    'MCX + association premium'
+                  {assocRate ? (
+                    assocRate.basisLabel
                   ) : (
                     <>
                       {new Intl.NumberFormat(undefined, {
@@ -426,8 +400,8 @@ export const LivePriceCards: React.FC<LivePriceCardsProps> = ({
                     key={sec.u}
                     className="mini-row"
                     title={
-                      perGramPure !== null
-                        ? `Indian bullion rate for 1 ${sec.u} of 24K / 999-fine ${details.name}.`
+                      assocRate
+                        ? `${currentCountry.name} ${assocRate.associationShort} rate for 1 ${sec.u} of 24K / 999-fine ${details.name}.`
                         : `Alternative international spot price for 1 ${sec.u} of ${details.name} in ${selectedCurrency}.`
                     }
                   >

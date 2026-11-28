@@ -4,9 +4,9 @@
 
 ## Main Pages
 
-- [Home](https://metalprices.online/): Live spot prices for Gold, Silver, Platinum, Palladium with real-time updates, tax calculator, and analytics
-- [Blogs](https://metalprices.online/blogs): Weekly precious metals market reports and analysis
-- [Tips](https://metalprices.online/tips): Precious metals investment tips and guides
+- [Home](https://metalprices.online/): Live spot prices for Gold, Silver, Platinum, Palladium with real-time updates, local bullion association benchmarks, tax calculator, and charts
+- [News](https://metalprices.online/news/): Weekly precious metals market news and analysis
+- [Tips](https://metalprices.online/tips/): Precious metals investment tips and guides
 
 ## Country + Metal Pages
 

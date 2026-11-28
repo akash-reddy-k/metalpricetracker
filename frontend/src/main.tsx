@@ -10,6 +10,8 @@ const MetalPage = lazy(() => import('./pages/MetalPage.tsx'));
 const NewsPage = lazy(() => import('./pages/NewsPage.tsx'));
 const NewsArticlePage = lazy(() => import('./pages/NewsArticlePage.tsx'));
 const TipsPage = lazy(() => import('./pages/TipsPage.tsx'));
+const DubaiVsIndiaPage = lazy(() => import('./pages/DubaiVsIndiaPage.tsx'));
+const IndiaJewelleryCalculatorPage = lazy(() => import('./pages/IndiaJewelleryCalculatorPage.tsx'));
 
 const RouteSpinner = () => (
   <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '40vh' }}>
@@ -23,6 +25,8 @@ createRoot(document.getElementById('root')!).render(
       <Routes>
         <Route element={<App />}>
           <Route index element={<HomePage />} />
+          <Route path="dubai-vs-india-gold" element={<Suspense fallback={<RouteSpinner />}><DubaiVsIndiaPage /></Suspense>} />
+          <Route path="india-gold-jewellery-calculator" element={<Suspense fallback={<RouteSpinner />}><IndiaJewelleryCalculatorPage /></Suspense>} />
           <Route path=":country/:metal" element={<Suspense fallback={<RouteSpinner />}><MetalPage /></Suspense>} />
           <Route path="news" element={<Suspense fallback={<RouteSpinner />}><NewsPage /></Suspense>} />
           <Route path="news/:date/:slug" element={<Suspense fallback={<RouteSpinner />}><NewsArticlePage /></Suspense>} />

@@ -1,10 +1,16 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { fetchQuotes } from './server/tradingview/scanner.js';
 import { fetchHistory, isRange, RANGES, type Range } from './server/tradingview/history.js';
 import { buildIndiaRates, DEFAULT_DUTY } from './server/india.js';
+import { buildAssociationRates } from './server/associations.js';
 import { ALL_TICKERS, TICKERS, resolveTicker } from './server/tickers.js';
+import {
+  getWeeklyNewsStatus,
+  startNewsCatchupLoop,
+  triggerWeeklyNewsJob,
+} from './server/news/runner.js';
 import type { Quote } from './server/tradingview/scanner.js';
 
 const POLL_MS = 30_000;
@@ -52,6 +58,8 @@ pollTimer.unref?.(); // don't block graceful Node.js shutdown
 const heartbeatTimer = setInterval(() => broadcast(': heartbeat\n\n'), HEARTBEAT_MS);
 heartbeatTimer.unref?.();
 
+startNewsCatchupLoop();
+
 // ── History cache (in-memory, keyed symbol:range) ─────────────────────────────
 
 const historyCache = new Map<string, { bars: unknown; expiresAt: number }>();
@@ -59,6 +67,9 @@ const historyCache = new Map<string, { bars: unknown; expiresAt: number }>();
 // ── Auth & rate limiting ──────────────────────────────────────────────────────
 
 const TOKEN_SECRET = process.env.TOKEN_SECRET; // undefined in local dev = no auth required
+if (process.env.NODE_ENV === 'production' && !TOKEN_SECRET) {
+  console.warn('[auth] TOKEN_SECRET is unset in production — X-Token verification is disabled.');
+}
 const TOKEN_WINDOW_MS = 15 * 60 * 1000;
 
 function currentWindow(): number { return Math.floor(Date.now() / TOKEN_WINDOW_MS); }
@@ -101,14 +112,60 @@ function getClientIp(c: { req: { header: (h: string) => string | undefined } }):
 
 const app = new Hono();
 
-app.use('*', cors({ origin: '*', allowMethods: ['GET', 'OPTIONS'] }));
+const configuredOrigins = (process.env.ALLOWED_ORIGINS ?? '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 
-// /token and /health are public; everything else requires a valid short-lived token.
+if (process.env.NODE_ENV === 'production' && configuredOrigins.length === 0) {
+  console.warn('[cors] ALLOWED_ORIGINS is unset in production — all cross-origin browser requests are blocked.');
+}
+
+function matchesOriginRule(origin: string, rule: string): boolean {
+  if (rule === '*') return true;
+  if (!rule.includes('*')) return origin === rule;
+  // Support wildcard subdomain patterns like https://*.metalpricetracker.pages.dev
+  const escaped = rule.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[a-z0-9-]+');
+  return new RegExp(`^${escaped}$`, 'i').test(origin);
+}
+
+function resolveCorsOrigin(origin: string): string | null {
+  if (!origin) return null;
+  if (configuredOrigins.length > 0) {
+    return configuredOrigins.some((rule) => matchesOriginRule(origin, rule)) ? origin : null;
+  }
+  return process.env.NODE_ENV !== 'production' ? origin : null;
+}
+
+app.use(
+  '*',
+  cors({
+    origin: (origin) => resolveCorsOrigin(origin),
+    allowMethods: ['GET', 'POST', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'X-Token', 'Authorization'],
+  })
+);
+
+function isValidCronAuth(authHeader: string | undefined): boolean {
+  const secret = process.env.NEWS_CRON_SECRET;
+  if (!secret || !authHeader) return false;
+  const expected = Buffer.from(`Bearer ${secret}`, 'utf8');
+  const provided = Buffer.from(authHeader, 'utf8');
+  return expected.length === provided.length && timingSafeEqual(expected, provided);
+}
+
+// /health is public; /jobs/* uses Bearer NEWS_CRON_SECRET; /token is rate-limited; all other endpoints check rate limit + X-Token.
 app.use('*', async (c, next) => {
-  if (c.req.path === '/health' || c.req.path === '/token') return next();
+  if (c.req.path === '/health' || c.req.path.startsWith('/jobs/')) {
+    return next();
+  }
 
   if (isRateLimited(getClientIp(c))) {
     return c.json({ error: 'rate_limited' }, 429);
+  }
+
+  if (c.req.path === '/token') {
+    return next();
   }
 
   if (TOKEN_SECRET) {
@@ -129,7 +186,7 @@ app.onError((err, c) => {
 app.get('/', (c) =>
   c.json({
     service: 'metalpricetracker',
-    endpoints: ['/token', '/live-quotes', '/snapshot', '/history', '/india-rates', '/tickers', '/health'],
+    endpoints: ['/token', '/live-quotes', '/snapshot', '/history', '/india-rates', '/association-rates', '/tickers', '/health'],
   })
 );
 
@@ -228,6 +285,28 @@ app.get('/india-rates', (c) => {
   });
 });
 
+app.get('/association-rates', (c) => {
+  const quotes = new Map(Object.entries(latestQuotes));
+  const countries = buildAssociationRates(quotes);
+  const countryParam = c.req.query('country')?.trim().toUpperCase();
+
+  if (countryParam) {
+    const country = countries[countryParam];
+    if (!country) return c.json({ error: 'unknown_country', country: countryParam }, 400);
+    return c.json({
+      country,
+      lastPollAt,
+      stale: consecutiveFailures > 0,
+    });
+  }
+
+  return c.json({
+    countries,
+    lastPollAt,
+    stale: consecutiveFailures > 0,
+  });
+});
+
 app.get('/history', async (c) => {
   const symbol = c.req.query('symbol') ?? 'TVC:GOLD';
   const ticker = resolveTicker(symbol);
@@ -253,6 +332,30 @@ app.get('/history', async (c) => {
     console.error(`[history] ${ticker} ${rangeParam} failed:`, message);
     return c.json({ error: 'history_unavailable', symbol: ticker, range: rangeParam, message }, 502);
   }
+});
+
+app.post('/jobs/weekly-news', (c) => {
+  if (!process.env.NEWS_CRON_SECRET) {
+    return c.json({ error: 'news_cron_secret_not_configured' }, 503);
+  }
+  if (!isValidCronAuth(c.req.header('Authorization'))) {
+    return c.json({ error: 'unauthorized' }, 401);
+  }
+
+  const force = c.req.query('force') === 'true';
+  const res = triggerWeeklyNewsJob(force ? {} : { onlyIfStaleDays: 6 });
+  return c.json(res, 202);
+});
+
+app.get('/jobs/weekly-news/status', (c) => {
+  if (!process.env.NEWS_CRON_SECRET) {
+    return c.json({ error: 'news_cron_secret_not_configured' }, 503);
+  }
+  if (!isValidCronAuth(c.req.header('Authorization'))) {
+    return c.json({ error: 'unauthorized' }, 401);
+  }
+
+  return c.json(getWeeklyNewsStatus());
 });
 
 export default app;

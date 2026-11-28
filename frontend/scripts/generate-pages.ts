@@ -12,10 +12,11 @@ const DIST = path.resolve(__dir, '../dist');
 const DOMAIN = 'https://metalprices.online';
 const BUILD_DATE = new Date().toISOString().slice(0, 10);
 
-// ── Static data (mirrors src/data but without import.meta.env) ───────────────
+// ── Static fallback data (updated live from TradingView at build time) ───────
 
-const SPOT = { gold: 4603.0, silver: 68.94, platinum: 1877.0, palladium: 1344.0 };
+const SPOT: Record<Metal, number> = { gold: 3653.6, silver: 43.72, platinum: 1329.0, palladium: 892.99 };
 const TROY_OZ_PER_GRAM = 1 / 31.1034768;
+const GRAMS_PER_TROY_OZ = 31.1034768;
 type Metal = 'gold' | 'silver' | 'platinum' | 'palladium';
 const METALS: Metal[] = ['gold', 'silver', 'platinum', 'palladium'];
 
@@ -29,6 +30,31 @@ const METAL_COLOR: Record<Metal, string> = {
   gold: '#F59E0B', silver: '#9CA3AF', platinum: '#38BDF8', palladium: '#A78BFA',
 };
 
+const PURITIES: Record<Metal, Array<{ label: string; value: number }>> = {
+  gold: [
+    { label: '24K (99.9% Fine)', value: 0.999 },
+    { label: '22K (91.6% Crown)', value: 0.916 },
+    { label: '18K (75.0%)', value: 0.75 },
+    { label: '14K (58.3%)', value: 0.583 },
+    { label: '10K (41.7%)', value: 0.417 },
+  ],
+  silver: [
+    { label: 'Fine Silver (99.9%)', value: 0.999 },
+    { label: 'Britannia (95.8%)', value: 0.958 },
+    { label: 'Sterling (92.5%)', value: 0.925 },
+    { label: 'Coin Silver (90.0%)', value: 0.9 },
+  ],
+  platinum: [
+    { label: 'Fine Platinum (99.9%)', value: 0.999 },
+    { label: 'Platinum 950 (95.0%)', value: 0.95 },
+    { label: 'Platinum 900 (90.0%)', value: 0.9 },
+  ],
+  palladium: [
+    { label: 'Fine Palladium (99.9%)', value: 0.999 },
+    { label: 'Palladium 950 (95.0%)', value: 0.95 },
+  ],
+};
+
 interface Country {
   code: string;
   slug: string;
@@ -40,6 +66,7 @@ interface Country {
   displayUnit: 'oz' | 'g';
   displayUnitLabel: string;
   unitMultiplier: number; // oz → displayUnit
+  associationName: string;
   taxes: Record<Metal, { importDuty: number; vatGst: number }>;
   taxNote: string;
 }
@@ -47,73 +74,80 @@ interface Country {
 const COUNTRIES: Country[] = [
   {
     code: 'IN', slug: 'india', name: 'India', currency: 'INR', symbol: '₹', flag: '🇮🇳',
-    rate: 95.0, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    rate: 92.98, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    associationName: 'IBJA / MCX Bullion',
     taxes: {
       gold:      { importDuty: 15.0, vatGst: 3.0  },
       silver:    { importDuty: 15.0, vatGst: 3.0  },
       platinum:  { importDuty: 15.4, vatGst: 18.0 },
       palladium: { importDuty: 15.0, vatGst: 18.0 },
     },
-    taxNote: 'India charges 15% basic customs duty plus 3% GST on gold and silver. Platinum and palladium attract 15.4% duty and 18% GST — among the highest precious-metals tax rates in the world.',
+    taxNote: 'Indian bullion association rates for gold and silver track MCX futures plus IBJA premium (before 3% GST). Platinum and palladium track international spot plus Indian customs duty and 18% GST.',
   },
   {
     code: 'AE', slug: 'united-arab-emirates', name: 'United Arab Emirates', currency: 'AED', symbol: 'د.إ', flag: '🇦🇪',
     rate: 3.67, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    associationName: 'Dubai Gold & Jewellery Group (DGJG)',
     taxes: {
       gold:      { importDuty: 5, vatGst: 5 },
       silver:    { importDuty: 5, vatGst: 5 },
       platinum:  { importDuty: 5, vatGst: 5 },
       palladium: { importDuty: 5, vatGst: 5 },
     },
-    taxNote: 'The UAE applies 5% import duty and 5% VAT on all precious metals. Dubai\'s Gold Souk is one of the world\'s largest retail gold markets, with relatively low taxes compared to India or Europe.',
+    taxNote: 'Dubai Gold & Jewellery Group (DGJG) 24K/999 investment bullion is 0% duty and 0% VAT; retail jewellery carries 5% VAT and applicable customs duty.',
   },
   {
     code: 'US', slug: 'united-states', name: 'United States', currency: 'USD', symbol: '$', flag: '🇺🇸',
-    rate: 1.0, displayUnit: 'oz', displayUnitLabel: 'troy oz', unitMultiplier: 1,
+    rate: 1.0, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    associationName: 'COMEX / NYMEX (CME Group)',
     taxes: {
       gold:      { importDuty: 0, vatGst: 6 },
       silver:    { importDuty: 0, vatGst: 6 },
       platinum:  { importDuty: 0, vatGst: 6 },
       palladium: { importDuty: 0, vatGst: 6 },
     },
-    taxNote: 'The US charges no federal import duty on precious metals. Sales tax (shown here at the average 6%) varies by state — many states fully exempt investment-grade bullion.',
+    taxNote: 'US benchmarks track COMEX/NYMEX futures in USD with zero federal import duty. Sales tax (shown at an illustrative 6%) varies by state — many states exempt investment-grade bullion.',
   },
   {
     code: 'GB', slug: 'united-kingdom', name: 'United Kingdom', currency: 'GBP', symbol: '£', flag: '🇬🇧',
-    rate: 0.78, displayUnit: 'oz', displayUnitLabel: 'troy oz', unitMultiplier: 1,
+    rate: 0.78, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    associationName: 'London Bullion Market Association (LBMA)',
     taxes: {
       gold:      { importDuty: 0, vatGst: 20 },
       silver:    { importDuty: 0, vatGst: 20 },
       platinum:  { importDuty: 0, vatGst: 20 },
       palladium: { importDuty: 0, vatGst: 20 },
     },
-    taxNote: 'The UK charges 20% VAT on silver, platinum, and palladium. Investment gold coins and bars meeting HMRC criteria are VAT-exempt.',
+    taxNote: 'The UK tracks LBMA GBP wholesale spot and charges 20% VAT on silver, platinum, and palladium. Investment gold coins and bars meeting HMRC criteria are VAT-exempt (0%).',
   },
   {
     code: 'DE', slug: 'germany', name: 'Germany', currency: 'EUR', symbol: '€', flag: '🇩🇪',
     rate: 0.92, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    associationName: 'LBMA Euro / Frankfurt Bullion',
     taxes: {
       gold:      { importDuty: 0, vatGst: 19 },
       silver:    { importDuty: 0, vatGst: 19 },
       platinum:  { importDuty: 0, vatGst: 19 },
       palladium: { importDuty: 0, vatGst: 19 },
     },
-    taxNote: 'Germany charges 19% VAT on silver, platinum, and palladium. EU investment gold of 99.5%+ purity is VAT-exempt under EU Directive 1998/80/EC.',
+    taxNote: 'Germany tracks LBMA EUR spot and charges 19% VAT on silver, platinum, and palladium. EU investment gold of 99.5%+ purity is VAT-exempt under EU Directive 1998/80/EC.',
   },
   {
     code: 'CA', slug: 'canada', name: 'Canada', currency: 'CAD', symbol: 'C$', flag: '🇨🇦',
-    rate: 1.36, displayUnit: 'oz', displayUnitLabel: 'troy oz', unitMultiplier: 1,
+    rate: 1.36, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    associationName: 'Royal Canadian Mint / Canadian Bullion',
     taxes: {
       gold:      { importDuty: 0, vatGst: 0 },
       silver:    { importDuty: 0, vatGst: 0 },
       platinum:  { importDuty: 0, vatGst: 0 },
       palladium: { importDuty: 0, vatGst: 0 },
     },
-    taxNote: 'Canada exempts investment-grade precious metals from GST/HST with no import duties — one of the most tax-efficient bullion markets globally.',
+    taxNote: 'Canada exempts ≥99.5% investment-grade precious metals from GST/HST with no import duties — one of the most tax-efficient bullion markets globally.',
   },
   {
     code: 'AU', slug: 'australia', name: 'Australia', currency: 'AUD', symbol: 'A$', flag: '🇦🇺',
-    rate: 1.5, displayUnit: 'oz', displayUnitLabel: 'troy oz', unitMultiplier: 1,
+    rate: 1.5, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    associationName: 'Perth Mint / ABC Bullion',
     taxes: {
       gold:      { importDuty: 0, vatGst: 0 },
       silver:    { importDuty: 0, vatGst: 0 },
@@ -124,71 +158,158 @@ const COUNTRIES: Country[] = [
   },
   {
     code: 'JP', slug: 'japan', name: 'Japan', currency: 'JPY', symbol: '¥', flag: '🇯🇵',
-    rate: 155.0, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    rate: 159.5, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    associationName: 'Osaka Exchange / TOCOM (JPX)',
     taxes: {
       gold:      { importDuty: 0, vatGst: 10 },
       silver:    { importDuty: 0, vatGst: 10 },
       platinum:  { importDuty: 0, vatGst: 10 },
       palladium: { importDuty: 0, vatGst: 10 },
     },
-    taxNote: 'Japan charges 10% consumption tax on all precious metals with no import duty. The Tokyo Commodity Exchange (TOCOM) is the main price reference.',
+    taxNote: 'Japan charges 10% consumption tax on precious metals with no import duty. Gold and platinum track Osaka Exchange (TOCOM) JPY/g contracts.',
   },
   {
     code: 'CH', slug: 'switzerland', name: 'Switzerland', currency: 'CHF', symbol: 'CHF', flag: '🇨🇭',
     rate: 0.9, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    associationName: 'Zurich Bullion / LBMA CHF',
     taxes: {
       gold:      { importDuty: 0, vatGst: 8.1 },
       silver:    { importDuty: 0, vatGst: 8.1 },
       platinum:  { importDuty: 0, vatGst: 8.1 },
       palladium: { importDuty: 0, vatGst: 8.1 },
     },
-    taxNote: 'Switzerland charges 8.1% VAT on precious metals with no import duty. It is home to major refineries including PAMP and Valcambi.',
+    taxNote: 'Switzerland charges 8.1% VAT on silver, platinum, and palladium (investment gold is VAT-exempt) with no import duty.',
   },
   {
     code: 'CN', slug: 'china', name: 'China', currency: 'CNY', symbol: '元', flag: '🇨🇳',
-    rate: 7.25, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    rate: 6.65, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    associationName: 'Shanghai Gold & Futures Exchange (SGE / SHFE)',
     taxes: {
       gold:      { importDuty: 0, vatGst: 13 },
       silver:    { importDuty: 0, vatGst: 13 },
       platinum:  { importDuty: 0, vatGst: 13 },
       palladium: { importDuty: 0, vatGst: 13 },
     },
-    taxNote: 'China charges 13% VAT on precious metals. The Shanghai Gold Exchange (SGE) is the world\'s largest physical gold exchange by volume.',
+    taxNote: 'China benchmarks against the Shanghai Gold Exchange (SGE) and SHFE. Investment gold on SGE/SHFE is VAT-exempt; silver and industrial metals carry 13% VAT.',
   },
   {
     code: 'RU', slug: 'russia', name: 'Russia', currency: 'RUB', symbol: '₽', flag: '🇷🇺',
-    rate: 90.0, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    rate: 82.1, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    associationName: 'Moscow Exchange (MOEX) / CBR',
     taxes: {
       gold:      { importDuty: 0, vatGst: 20 },
       silver:    { importDuty: 0, vatGst: 20 },
       platinum:  { importDuty: 0, vatGst: 20 },
       palladium: { importDuty: 0, vatGst: 20 },
     },
-    taxNote: 'Russia charges 20% VAT on precious metals. Russia is the world\'s largest palladium producer and a top-five gold producer.',
+    taxNote: 'Russia benchmarks against MOEX/CBR RUB parity (0% import duty; investment gold bars for individuals are VAT-exempt, while other retail metals carry 20% VAT).',
   },
   {
     code: 'ID', slug: 'indonesia', name: 'Indonesia', currency: 'IDR', symbol: 'Rp', flag: '🇮🇩',
-    rate: 16200.0, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    rate: 18375.0, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    associationName: 'Antam (Logam Mulia) / ICDX',
     taxes: {
       gold:      { importDuty: 7.5, vatGst: 11 },
       silver:    { importDuty: 7.5, vatGst: 11 },
       platinum:  { importDuty: 7.5, vatGst: 11 },
       palladium: { importDuty: 7.5, vatGst: 11 },
     },
-    taxNote: 'Indonesia charges 7.5% import duty and 11% VAT on precious metals. Antam (PT Aneka Tambang) is the state-owned gold producer and refiner.',
+    taxNote: 'Indonesia prices track USD/IDR plus a 7.5% domestic refining/import basis and 11% VAT. Antam (PT Aneka Tambang) is the benchmark domestic producer.',
   },
   {
     code: 'ZA', slug: 'south-africa', name: 'South Africa', currency: 'ZAR', symbol: 'R', flag: '🇿🇦',
-    rate: 18.5, displayUnit: 'oz', displayUnitLabel: 'troy oz', unitMultiplier: 1,
+    rate: 17.36, displayUnit: 'g', displayUnitLabel: 'gram', unitMultiplier: TROY_OZ_PER_GRAM,
+    associationName: 'Rand Refinery / JSE Bullion',
     taxes: {
       gold:      { importDuty: 0, vatGst: 15 },
       silver:    { importDuty: 0, vatGst: 15 },
       platinum:  { importDuty: 0, vatGst: 15 },
       palladium: { importDuty: 0, vatGst: 15 },
     },
-    taxNote: 'South Africa charges 15% VAT on precious metals. It is the world\'s largest producer of platinum-group metals and historically the largest gold producer.',
+    taxNote: 'South Africa aligns with Rand Refinery USD/ZAR spot (0% import duty; legal-tender Krugerrands are 0% VAT, while bullion bars carry 15% VAT).',
   },
 ];
+
+// Live local exchange overrides fetched from TradingView at build time (per gram in local currency).
+const EXCHANGE_GRAM_OVERRIDES: Partial<Record<string, Partial<Record<Metal, number>>>> = {};
+
+async function loadLiveMarketRates(): Promise<void> {
+  const tickers = [
+    'TVC:GOLD', 'TVC:SILVER', 'TVC:PLATINUM', 'TVC:PALLADIUM',
+    'FX_IDC:USDINR', 'FX_IDC:USDEUR', 'FX_IDC:USDGBP', 'FX_IDC:USDJPY',
+    'FX_IDC:USDCAD', 'FX_IDC:USDAUD', 'FX_IDC:USDAED', 'FX_IDC:USDCHF',
+    'FX_IDC:USDCNY', 'FX_IDC:USDRUB', 'FX_IDC:USDIDR', 'FX_IDC:USDZAR',
+    'MCX:GOLD1!', 'MCX:SILVER1!', 'COMEX:GC1!', 'COMEX:SI1!',
+    'NYMEX:PL1!', 'NYMEX:PA1!', 'SHFE:AU1!', 'SHFE:AG1!',
+    'TOCOM:TGD1!', 'TOCOM:TPL1!',
+  ];
+
+  try {
+    const res = await fetch('https://scanner.tradingview.com/global/scan', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+      },
+      body: JSON.stringify({ symbols: { tickers }, columns: ['close'] }),
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) return;
+    const body = (await res.json()) as { data?: Array<{ s: string; d: (number | null)[] }> };
+    const quotes = new Map<string, number>();
+    for (const item of body.data ?? []) {
+      const price = Number(item?.d?.[0]);
+      if (item?.s && Number.isFinite(price) && price > 0) quotes.set(item.s, price);
+    }
+
+    if (quotes.has('TVC:GOLD')) SPOT.gold = quotes.get('TVC:GOLD')!;
+    if (quotes.has('TVC:SILVER')) SPOT.silver = quotes.get('TVC:SILVER')!;
+    if (quotes.has('TVC:PLATINUM')) SPOT.platinum = quotes.get('TVC:PLATINUM')!;
+    if (quotes.has('TVC:PALLADIUM')) SPOT.palladium = quotes.get('TVC:PALLADIUM')!;
+
+    for (const c of COUNTRIES) {
+      if (c.currency !== 'USD') {
+        const fx = quotes.get(`FX_IDC:USD${c.currency}`);
+        if (fx) c.rate = fx;
+      }
+    }
+
+    if (quotes.has('MCX:GOLD1!')) {
+      EXCHANGE_GRAM_OVERRIDES.IN = { ...EXCHANGE_GRAM_OVERRIDES.IN, gold: (quotes.get('MCX:GOLD1!')! / 10) * 1.0022 };
+    }
+    if (quotes.has('MCX:SILVER1!')) {
+      EXCHANGE_GRAM_OVERRIDES.IN = { ...EXCHANGE_GRAM_OVERRIDES.IN, silver: (quotes.get('MCX:SILVER1!')! / 1000) * 1.0037 };
+    }
+    if (quotes.has('COMEX:GC1!')) {
+      EXCHANGE_GRAM_OVERRIDES.US = { ...EXCHANGE_GRAM_OVERRIDES.US, gold: quotes.get('COMEX:GC1!')! / GRAMS_PER_TROY_OZ };
+    }
+    if (quotes.has('COMEX:SI1!')) {
+      EXCHANGE_GRAM_OVERRIDES.US = { ...EXCHANGE_GRAM_OVERRIDES.US, silver: quotes.get('COMEX:SI1!')! / GRAMS_PER_TROY_OZ };
+    }
+    if (quotes.has('NYMEX:PL1!')) {
+      EXCHANGE_GRAM_OVERRIDES.US = { ...EXCHANGE_GRAM_OVERRIDES.US, platinum: quotes.get('NYMEX:PL1!')! / GRAMS_PER_TROY_OZ };
+    }
+    if (quotes.has('NYMEX:PA1!')) {
+      EXCHANGE_GRAM_OVERRIDES.US = { ...EXCHANGE_GRAM_OVERRIDES.US, palladium: quotes.get('NYMEX:PA1!')! / GRAMS_PER_TROY_OZ };
+    }
+    if (quotes.has('SHFE:AU1!')) {
+      EXCHANGE_GRAM_OVERRIDES.CN = { ...EXCHANGE_GRAM_OVERRIDES.CN, gold: quotes.get('SHFE:AU1!')! };
+    }
+    if (quotes.has('SHFE:AG1!')) {
+      EXCHANGE_GRAM_OVERRIDES.CN = { ...EXCHANGE_GRAM_OVERRIDES.CN, silver: quotes.get('SHFE:AG1!')! / 1000 };
+    }
+    if (quotes.has('TOCOM:TGD1!')) {
+      EXCHANGE_GRAM_OVERRIDES.JP = { ...EXCHANGE_GRAM_OVERRIDES.JP, gold: quotes.get('TOCOM:TGD1!')! };
+    }
+    if (quotes.has('TOCOM:TPL1!')) {
+      EXCHANGE_GRAM_OVERRIDES.JP = { ...EXCHANGE_GRAM_OVERRIDES.JP, platinum: quotes.get('TOCOM:TPL1!')! };
+    }
+
+    console.log(`✓ Synced live TradingView quotes for static pages (Gold $${SPOT.gold.toFixed(2)}/oz)`);
+  } catch {
+    console.warn('⚠ Could not fetch live TradingView quotes during build — using fallback rates.');
+  }
+}
 
 // ── Price calculation ─────────────────────────────────────────────────────────
 
@@ -201,6 +322,7 @@ interface PriceBreakdown {
   totalPerUnit: number;
   importDutyPct: number;
   vatGstPct: number;
+  associationExVatPerUnit: number;
 }
 
 function calcPrice(country: Country, metal: Metal): PriceBreakdown {
@@ -211,8 +333,25 @@ function calcPrice(country: Country, metal: Metal): PriceBreakdown {
   const importDutyAmt = spotPerUnit * (importDuty / 100);
   const vatBase = spotPerUnit + importDutyAmt;
   const vatAmt = vatBase * (vatGst / 100);
-  const totalPerUnit = spotPerUnit + importDutyAmt + vatAmt;
-  return { spotUSD, spotLocal, spotPerUnit, importDutyAmt, vatAmt, totalPerUnit, importDutyPct: importDuty, vatGstPct: vatGst };
+  const exchangeGram = EXCHANGE_GRAM_OVERRIDES[country.code]?.[metal];
+  const associationExVatPerUnit = exchangeGram !== undefined
+    ? (country.code === 'CN' && metal === 'silver' ? exchangeGram / 1.13 : exchangeGram) * (country.unitMultiplier * GRAMS_PER_TROY_OZ)
+    : spotPerUnit + importDutyAmt;
+  const totalPerUnit = exchangeGram !== undefined
+    ? associationExVatPerUnit * (1 + vatGst / 100)
+    : spotPerUnit + importDutyAmt + vatAmt;
+
+  return {
+    spotUSD,
+    spotLocal,
+    spotPerUnit,
+    importDutyAmt,
+    vatAmt,
+    totalPerUnit,
+    importDutyPct: importDuty,
+    vatGstPct: vatGst,
+    associationExVatPerUnit,
+  };
 }
 
 // ── Formatters ────────────────────────────────────────────────────────────────
@@ -372,10 +511,10 @@ function head(title: string, description: string, canonicalPath: string, jsonLd:
 <meta property="og:description" content="${description}">
 <meta property="og:image" content="${DOMAIN}/og-image.png">
 <meta property="og:site_name" content="MetalPrices.online">
-<meta property="twitter:card" content="summary_large_image">
-<meta property="twitter:title" content="${title}">
-<meta property="twitter:description" content="${description}">
-<meta property="twitter:image" content="${DOMAIN}/og-image.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${escapeHtml(title)}">
+<meta name="twitter:description" content="${escapeHtml(description)}">
+<meta name="twitter:image" content="${DOMAIN}/og-image.png">
 ${jsonLd.map(ld => `<script type="application/ld+json">${JSON.stringify(ld, null, 2)}</script>`).join('\n')}
 <style>${SHARED_CSS}</style>
 </head>
@@ -428,8 +567,8 @@ function buildMetalPage(country: Country, metal: Metal): string {
   const unitLabel = country.displayUnitLabel;
   const sym = country.symbol;
 
-  const title = `${metalLabel} Price in ${country.name} Today | ${sym}${fmt(p.totalPerUnit, country.currency)}/${unitLabel} | MetalPrices.Online`;
-  const description = `${country.flag} Live ${metalLabel.toLowerCase()} price in ${country.name}: ${sym}${fmt(p.spotPerUnit, country.currency)}/${unitLabel} spot + ${p.importDutyPct}% duty + ${p.vatGstPct}% VAT = ${sym}${fmt(p.totalPerUnit, country.currency)}/${unitLabel} total. Free tax calculator.`;
+  const title = `${metalLabel} Price in ${country.name} Today — Live Rate & Tax Calculator | MetalPrices.Online`;
+  const description = `${country.flag} Live ${metalLabel.toLowerCase()} rate in ${country.name} (${country.associationName}): ${sym}${fmt(p.associationExVatPerUnit, country.currency)}/${unitLabel} excl. tax (${sym}${fmt(p.totalPerUnit, country.currency)}/${unitLabel} incl. ${p.vatGstPct}% VAT/GST). Purity table & calculator.`;
   const canonicalPath = `/${country.slug}/${metal}/`;
 
   const breadcrumbLd = {
@@ -437,7 +576,7 @@ function buildMetalPage(country: Country, metal: Metal): string {
     '@type': 'BreadcrumbList',
     itemListElement: [
       { '@type': 'ListItem', position: 1, name: 'Home', item: DOMAIN },
-      { '@type': 'ListItem', position: 2, name: country.name, item: `${DOMAIN}/${country.slug}` },
+      { '@type': 'ListItem', position: 2, name: country.name, item: `${DOMAIN}/${country.slug}/` },
       { '@type': 'ListItem', position: 3, name: metalLabel, item: `${DOMAIN}${canonicalPath}` },
     ],
   };
@@ -446,48 +585,87 @@ function buildMetalPage(country: Country, metal: Metal): string {
     '@context': 'https://schema.org',
     '@type': 'FinancialProduct',
     name: `${metalLabel} Spot Price in ${country.name}`,
-    description: `Live ${metalLabel.toLowerCase()} (${metalSym}) spot price in ${country.currency} with ${country.name} import duty and VAT breakdown`,
+    description: `Live ${metalLabel.toLowerCase()} (${metalSym}) rate in ${country.currency} per ${unitLabel} with ${country.name} import duty and VAT breakdown`,
     url: `${DOMAIN}${canonicalPath}`,
     provider: { '@type': 'Organization', name: 'MetalPrices.Online', url: DOMAIN },
   };
 
-  const jsonLdBlock = [breadcrumbLd, financialLd]
-    .map(ld => `<script type="application/ld+json">${JSON.stringify(ld, null, 2)}</script>`)
-    .join('\n');
+  const faqLd = {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: [
+      {
+        '@type': 'Question',
+        name: `What is the ${metalLabel.toLowerCase()} price per ${unitLabel} in ${country.name} today?`,
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: `The ${country.associationName} ${metalLabel.toLowerCase()} reference rate in ${country.name} is ${sym}${fmt(p.associationExVatPerUnit, country.currency)} per ${unitLabel} before VAT/GST, or ${sym}${fmt(p.totalPerUnit, country.currency)} per ${unitLabel} including ${p.vatGstPct}% VAT/GST (as of ${BUILD_DATE}).`,
+        },
+      },
+      {
+        '@type': 'Question',
+        name: `What are the import duty and VAT/GST rates on ${metalLabel.toLowerCase()} in ${country.name}?`,
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: `${country.name} lists ${p.importDutyPct}% import duty and ${p.vatGstPct}% VAT/GST on ${metalLabel.toLowerCase()}. ${country.taxNote}`,
+        },
+      },
+    ],
+  };
 
-  // Build route-specific noscript content for SEO crawlers
+  const purityRows = PURITIES[metal]
+    .map((pur) => {
+      const exVat = p.associationExVatPerUnit * pur.value;
+      const incVat = exVat * (1 + p.vatGstPct / 100);
+      return `<tr><td>${pur.label}</td><td>${sym}${fmt(exVat, country.currency)}</td><td>${sym}${fmt(incVat, country.currency)}</td></tr>`;
+    })
+    .join('\n          ');
+
   const otherMetals = METALS.filter(m => m !== metal)
     .map(m => `<li><a href="/${country.slug}/${m}/">${METAL_LABEL[m]} Price in ${country.name}</a></li>`)
     .join('\n          ');
   const otherCountries = COUNTRIES.filter(c => c.slug !== country.slug).slice(0, 6)
     .map(c => {
       const cp = calcPrice(c, metal);
-      return `<li><a href="/${c.slug}/${metal}/">${c.flag} ${metalLabel} in ${c.name} — ${c.symbol}${fmt(cp.totalPerUnit, c.currency)}/${c.displayUnitLabel}</a></li>`;
+      return `<li><a href="/${c.slug}/${metal}/">${c.flag} ${metalLabel} in ${c.name} — ${c.symbol}${fmt(cp.associationExVatPerUnit, c.currency)}/${c.displayUnitLabel}</a></li>`;
     })
     .join('\n          ');
 
   const noscriptContent = `
       <div style="font-family: Arial, sans-serif; max-width: 900px; margin: 0 auto; padding: 20px;">
+        <p><a href="/">Home</a> &rsaquo; <a href="/${country.slug}/">${country.name}</a> &rsaquo; ${metalLabel}</p>
         <h1>${metalLabel} Price in ${country.name} Today</h1>
         <p>
-          ${country.flag} Live ${metalLabel.toLowerCase()} (${metalSym}) spot price in ${country.currency}
-          with import duty and tax breakdown for ${country.name}.
+          ${country.flag} Live ${metalLabel.toLowerCase()} (${metalSym}) rate in ${country.currency} per ${unitLabel},
+          benchmarked to <strong>${country.associationName}</strong> with ${country.name} import duty and tax breakdown.
         </p>
 
-        <h2>${metalLabel} Price Breakdown (${country.currency})</h2>
+        <h2>${metalLabel} Price Breakdown (${country.currency} per ${unitLabel})</h2>
         <ul>
           <li>International Spot Price: $${fmt(p.spotUSD, 'USD')} per troy ounce</li>
           <li>Spot in ${country.currency}: ${sym}${fmt(p.spotPerUnit, country.currency)} per ${unitLabel}</li>
+          <li>${country.associationName} Reference (excl. VAT/GST): <strong>${sym}${fmt(p.associationExVatPerUnit, country.currency)} per ${unitLabel}</strong></li>
           <li>Import Duty (${p.importDutyPct}%): +${sym}${fmt(p.importDutyAmt, country.currency)}</li>
           <li>VAT/GST (${p.vatGstPct}%): +${sym}${fmt(p.vatAmt, country.currency)}</li>
-          <li><strong>Total Duty-Paid Price: ${sym}${fmt(p.totalPerUnit, country.currency)} per ${unitLabel}</strong></li>
+          <li><strong>Total Tax-Inclusive Price: ${sym}${fmt(p.totalPerUnit, country.currency)} per ${unitLabel}</strong></li>
         </ul>
+
+        <h2>${metalLabel} Purity Prices in ${country.name} (per ${unitLabel})</h2>
+        <table>
+          <thead><tr><th>Fineness</th><th>Excl. VAT/GST</th><th>Incl. ${p.vatGstPct}% VAT/GST</th></tr></thead>
+          <tbody>
+            ${purityRows}
+          </tbody>
+        </table>
 
         <p>${country.taxNote}</p>
 
         <h2>Other Metals in ${country.name}</h2>
         <ul>
           ${otherMetals}
+          <li><a href="/${country.slug}/">All Precious Metals in ${country.name}</a></li>
+          ${country.code === 'IN' ? '<li><a href="/india-gold-jewellery-calculator/">India 22K / 24K Jewellery Making Charges &amp; GST Calculator</a></li>' : ''}
+          ${country.code === 'IN' || country.code === 'AE' ? '<li><a href="/dubai-vs-india-gold/">Dubai vs India Gold Price &amp; Customs Duty Calculator</a></li>' : ''}
         </ul>
 
         <h2>${metalLabel} Price in Other Countries</h2>
@@ -496,67 +674,15 @@ function buildMetalPage(country: Country, metal: Metal): string {
         </ul>
 
         <p><a href="/">Back to MetalPrices.online — Live Precious Metal Prices</a></p>
-        <p><strong>Note:</strong> Please enable JavaScript for the full live price experience with real-time updates.</p>
       </div>`;
 
-  // Clone the SPA template and customise SEO tags for this route
-  let html = SPA_TEMPLATE;
-
-  // <title>
-  html = html.replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(title)}</title>`);
-
-  // meta name="title"
-  html = html.replace(/<meta name="title"[^>]*>/, `<meta name="title" content="${escapeHtml(title)}" />`);
-
-  // meta name="description" (may span multiple lines in the source HTML)
-  html = html.replace(/<meta\s+name="description"[\s\S]*?>/, `<meta name="description" content="${escapeHtml(description)}" />`);
-
-  // canonical URL
-  html = html.replace(/<link rel="canonical"[^>]*>/, `<link rel="canonical" href="${DOMAIN}${canonicalPath}" />`);
-
-  // Open Graph
-  html = html.replace(/<meta property="og:url"[^>]*>/, `<meta property="og:url" content="${DOMAIN}${canonicalPath}" />`);
-  html = html.replace(/<meta property="og:title"[^>]*>/, `<meta property="og:title" content="${escapeHtml(title)}" />`);
-  html = html.replace(/<meta\s+property="og:description"[\s\S]*?>/, `<meta property="og:description" content="${escapeHtml(description)}" />`);
-
-  // Twitter Card
-  html = html.replace(/<meta property="twitter:url"[^>]*>/, `<meta property="twitter:url" content="${DOMAIN}${canonicalPath}" />`);
-  html = html.replace(/<meta property="twitter:title"[^>]*>/, `<meta property="twitter:title" content="${escapeHtml(title)}" />`);
-  html = html.replace(/<meta\s+property="twitter:description"[\s\S]*?>/, `<meta property="twitter:description" content="${escapeHtml(description)}" />`);
-
-  // Remove all existing JSON-LD, inject route-specific blocks before </head>
-  html = html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g, '');
-  html = html.replace('</head>', `${jsonLdBlock}\n</head>`);
-
-  // Replace static HTML inside <div id="root"> with route-specific SEO content.
-  // React's createRoot().render() will replace this when the SPA mounts,
-  // but Googlebot sees real content on its first (HTML-only) crawl pass.
-  // Use a greedy match with anchor to capture the entire #root div including nested divs.
-  const rootOpen = html.indexOf('<div id="root">');
-  if (rootOpen !== -1) {
-    // Find the matching closing </div> by counting nesting depth
-    const afterOpen = rootOpen + '<div id="root">'.length;
-    let depth = 1;
-    let i = afterOpen;
-    while (i < html.length && depth > 0) {
-      const nextOpen = html.indexOf('<div', i);
-      const nextClose = html.indexOf('</div>', i);
-      if (nextClose === -1) break;
-      if (nextOpen !== -1 && nextOpen < nextClose) {
-        depth++;
-        i = nextOpen + 4;
-      } else {
-        depth--;
-        if (depth === 0) {
-          html = html.substring(0, afterOpen) + noscriptContent + '\n    ' + html.substring(nextClose);
-          break;
-        }
-        i = nextClose + 6;
-      }
-    }
-  }
-
-  return html;
+  return renderSpaShell({
+    title,
+    description,
+    canonicalPath,
+    jsonLd: [breadcrumbLd, financialLd, faqLd],
+    noscriptContent,
+  });
 }
 
 // ── Country overview page ─────────────────────────────────────────────────────
@@ -583,8 +709,8 @@ function buildCountryPage(country: Country): string {
       <div class="country-card" style="border-color:${color}22;">
         <div class="flag" style="font-size:26px;">${METAL_LABEL[metal][0]}</div>
         <div class="country-name" style="color:${color}">${METAL_LABEL[metal]}</div>
-        <div class="country-price">${country.symbol}${fmt(p.totalPerUnit, country.currency)} / ${country.displayUnitLabel}</div>
-        <div class="country-price" style="color:#374151;">incl. ${p.importDutyPct}% duty + ${p.vatGstPct}% VAT</div>
+        <div class="country-price">${country.symbol}${fmt(p.associationExVatPerUnit, country.currency)} / ${country.displayUnitLabel}</div>
+        <div class="country-price" style="color:#94a3b8;">${country.associationName}</div>
       </div>
     </a>`;
   }).join('');
@@ -658,11 +784,11 @@ ${siteHeader()}
 
 // ── Sitemap ───────────────────────────────────────────────────────────────────
 
-function buildSitemap(urls: Array<{ loc: string; priority: string; changefreq: string }>): string {
+function buildSitemap(urls: Array<{ loc: string; lastmod?: string; priority: string; changefreq: string }>): string {
   const entries = urls.map(u => `
   <url>
     <loc>${u.loc}</loc>
-    <lastmod>${BUILD_DATE}</lastmod>
+    <lastmod>${u.lastmod ?? BUILD_DATE}</lastmod>
     <changefreq>${u.changefreq}</changefreq>
     <priority>${u.priority}</priority>
   </url>`).join('');
@@ -776,9 +902,9 @@ function renderSpaShell(opts: {
   html = html.replace(/<meta property="og:url"[^>]*>/, `<meta property="og:url" content="${DOMAIN}${canonicalPath}" />`);
   html = html.replace(/<meta property="og:title"[^>]*>/, `<meta property="og:title" content="${escapeHtml(title)}" />`);
   html = html.replace(/<meta\s+property="og:description"[\s\S]*?>/, `<meta property="og:description" content="${escapeHtml(description)}" />`);
-  html = html.replace(/<meta property="twitter:url"[^>]*>/, `<meta property="twitter:url" content="${DOMAIN}${canonicalPath}" />`);
-  html = html.replace(/<meta property="twitter:title"[^>]*>/, `<meta property="twitter:title" content="${escapeHtml(title)}" />`);
-  html = html.replace(/<meta\s+property="twitter:description"[\s\S]*?>/, `<meta property="twitter:description" content="${escapeHtml(description)}" />`);
+  html = html.replace(/<meta name="twitter:url"[^>]*>/, `<meta name="twitter:url" content="${DOMAIN}${canonicalPath}" />`);
+  html = html.replace(/<meta name="twitter:title"[^>]*>/, `<meta name="twitter:title" content="${escapeHtml(title)}" />`);
+  html = html.replace(/<meta\s+name="twitter:description"[\s\S]*?>/, `<meta name="twitter:description" content="${escapeHtml(description)}" />`);
 
   html = html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g, '');
   const jsonLdBlock = jsonLd
@@ -786,29 +912,9 @@ function renderSpaShell(opts: {
     .join('\n');
   html = html.replace('</head>', `${jsonLdBlock}\n</head>`);
 
-  // Replace root div content with the crawlable noscript body
-  const rootOpen = html.indexOf('<div id="root">');
-  if (rootOpen !== -1) {
-    const afterOpen = rootOpen + '<div id="root">'.length;
-    let depth = 1;
-    let i = afterOpen;
-    while (i < html.length && depth > 0) {
-      const nextOpen = html.indexOf('<div', i);
-      const nextClose = html.indexOf('</div>', i);
-      if (nextClose === -1) break;
-      if (nextOpen !== -1 && nextOpen < nextClose) {
-        depth++;
-        i = nextOpen + 4;
-      } else {
-        depth--;
-        if (depth === 0) {
-          html = html.substring(0, afterOpen) + noscriptContent + '\n    ' + html.substring(nextClose);
-          break;
-        }
-        i = nextClose + 6;
-      }
-    }
-  }
+  // Inject route-specific SEO body inside <noscript> so real browsers show the
+  // clean loading spinner in #root without flashing raw static HTML on refresh.
+  html = html.replace(/<noscript>[\s\S]*?<\/noscript>/, `<noscript>\n${noscriptContent}\n    </noscript>`);
 
   return html;
 }
@@ -973,8 +1079,6 @@ function buildTipsPage(): string {
     ],
   };
 
-  const jsonLdBlock = `<script type="application/ld+json">${JSON.stringify(breadcrumbLd, null, 2)}</script>`;
-
   const noscriptContent = `
       <div style="font-family: Arial, sans-serif; max-width: 900px; margin: 0 auto; padding: 20px; color: #e2e8f0;">
         <h1>How Precious-Metal Investing Works</h1>
@@ -1004,85 +1108,203 @@ function buildTipsPage(): string {
         </ul>
       </div>`;
 
-  let html = SPA_TEMPLATE;
+  return renderSpaShell({
+    title,
+    description,
+    canonicalPath,
+    jsonLd: [breadcrumbLd],
+    noscriptContent,
+  });
+}
 
-  html = html.replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(title)}</title>`);
-  html = html.replace(/<meta name="title"[^>]*>/, `<meta name="title" content="${escapeHtml(title)}" />`);
-  html = html.replace(/<meta\s+name="description"[\s\S]*?>/, `<meta name="description" content="${escapeHtml(description)}" />`);
-  html = html.replace(/<link rel="canonical"[^>]*>/, `<link rel="canonical" href="${DOMAIN}${canonicalPath}" />`);
-  html = html.replace(/<meta property="og:url"[^>]*>/, `<meta property="og:url" content="${DOMAIN}${canonicalPath}" />`);
-  html = html.replace(/<meta property="og:title"[^>]*>/, `<meta property="og:title" content="${escapeHtml(title)}" />`);
-  html = html.replace(/<meta\s+property="og:description"[\s\S]*?>/, `<meta property="og:description" content="${escapeHtml(description)}" />`);
-  html = html.replace(/<meta property="twitter:url"[^>]*>/, `<meta property="twitter:url" content="${DOMAIN}${canonicalPath}" />`);
-  html = html.replace(/<meta property="twitter:title"[^>]*>/, `<meta property="twitter:title" content="${escapeHtml(title)}" />`);
-  html = html.replace(/<meta\s+property="twitter:description"[\s\S]*?>/, `<meta property="twitter:description" content="${escapeHtml(description)}" />`);
+// ── High-intent tool pages (SPA shells) ───────────────────────────────────────
 
-  html = html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g, '');
-  html = html.replace('</head>', `${jsonLdBlock}\n</head>`);
+function buildDubaiVsIndiaPage(): string {
+  const india = COUNTRIES.find((c) => c.code === 'IN')!;
+  const uae = COUNTRIES.find((c) => c.code === 'AE')!;
+  const inGold = calcPrice(india, 'gold');
+  const aeGold = calcPrice(uae, 'gold');
+  const aedToInr = india.rate / uae.rate;
+  const dubai24kInr = aeGold.spotPerUnit * 0.999 * aedToInr;
+  const dubai22kInr = aeGold.spotPerUnit * 0.916 * aedToInr;
+  const india24kInr = inGold.associationExVatPerUnit * 0.999;
+  const india22kInr = inGold.associationExVatPerUnit * 0.916;
+  const diff22k = india22kInr - dubai22kInr;
 
-  // Replace root div content
-  const rootOpen = html.indexOf('<div id="root">');
-  if (rootOpen !== -1) {
-    const afterOpen = rootOpen + '<div id="root">'.length;
-    let depth = 1;
-    let i = afterOpen;
-    while (i < html.length && depth > 0) {
-      const nextOpen = html.indexOf('<div', i);
-      const nextClose = html.indexOf('</div>', i);
-      if (nextClose === -1) break;
-      if (nextOpen !== -1 && nextOpen < nextClose) {
-        depth++;
-        i = nextOpen + 4;
-      } else {
-        depth--;
-        if (depth === 0) {
-          html = html.substring(0, afterOpen) + noscriptContent + '\n    ' + html.substring(nextClose);
-          break;
-        }
-        i = nextClose + 6;
-      }
-    }
-  }
+  const title = 'Dubai vs India Gold Price & Customs Duty Calculator | MetalPrices.Online';
+  const description = `Compare live Dubai 24K (₹${fmt(dubai24kInr, 'INR')}/g) & 22K (₹${fmt(dubai22kInr, 'INR')}/g) gold prices against India (₹${fmt(india24kInr, 'INR')}/g) with UAE 5% VAT refund, making charges, and Indian customs duty.`;
+  const canonicalPath = '/dubai-vs-india-gold/';
 
-  return html;
+  const breadcrumbLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: DOMAIN },
+      { '@type': 'ListItem', position: 2, name: 'Dubai vs India Gold Calculator', item: `${DOMAIN}${canonicalPath}` },
+    ],
+  };
+
+  const faqLd = {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: [
+      {
+        '@type': 'Question',
+        name: 'Is gold cheaper in Dubai than India today?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: `Before making charges and customs duty, 22K gold in Dubai is around ₹${fmt(dubai22kInr, 'INR')}/g vs ₹${fmt(india22kInr, 'INR')}/g in India (a raw spread of ₹${fmt(diff22k, 'INR')}/g). Tourists can also reclaim ~85% of the 5% UAE VAT on jewellery at Dubai Airport.`,
+        },
+      },
+      {
+        '@type': 'Question',
+        name: 'How much gold can I bring from Dubai to India duty free?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'Under Indian CBIC Baggage Rules for passengers residing abroad over 1 year, male passengers may bring up to 20g (max ₹50,000) and female passengers up to 40g (max ₹1,00,000) of gold jewellery duty-free. Gold coins and bars are not eligible for duty-free allowance.',
+        },
+      },
+    ],
+  };
+
+  const noscriptContent = `
+      <div style="font-family: Arial, sans-serif; max-width: 900px; margin: 0 auto; padding: 20px; color: #e2e8f0;">
+        <h1>Dubai vs India Gold Price &amp; Customs Duty Calculator</h1>
+        <p style="color:#94a3b8;">Compare live DGJG Dubai gold rates (1 AED = ₹${aedToInr.toFixed(2)}) against Indian IBJA / MCX prices including tourist VAT refund, making charges, India 3% GST, and CBIC customs duty.</p>
+        <ul>
+          <li>🇦🇪 Dubai 24K Gold: د.إ${fmt(aeGold.spotPerUnit * 0.999, 'AED')}/g (₹${fmt(dubai24kInr, 'INR')}/g)</li>
+          <li>🇦🇪 Dubai 22K Gold: د.إ${fmt(aeGold.spotPerUnit * 0.916, 'AED')}/g (₹${fmt(dubai22kInr, 'INR')}/g)</li>
+          <li>🇮🇳 India 24K Gold (IBJA/MCX): ₹${fmt(india24kInr, 'INR')}/g (excl. 3% GST)</li>
+          <li>🇮🇳 India 22K Gold (IBJA/MCX): ₹${fmt(india22kInr, 'INR')}/g (excl. 3% GST)</li>
+        </ul>
+        <p><a href="/india-gold-jewellery-calculator/">India 22K / 24K Jewellery Making Charges Calculator</a> · <a href="/india/gold/">India Gold Price</a> · <a href="/united-arab-emirates/gold/">UAE Gold Price</a></p>
+      </div>`;
+
+  return renderSpaShell({
+    title,
+    description,
+    canonicalPath,
+    jsonLd: [breadcrumbLd, faqLd],
+    noscriptContent,
+  });
+}
+
+function buildIndiaJewelleryPage(): string {
+  const india = COUNTRIES.find((c) => c.code === 'IN')!;
+  const inGold = calcPrice(india, 'gold');
+  const r24 = inGold.associationExVatPerUnit * 0.999;
+  const r22 = inGold.associationExVatPerUnit * 0.916;
+  const r18 = inGold.associationExVatPerUnit * 0.75;
+
+  const title = 'India Gold Jewellery Bill & Making Charges Calculator (22K / 24K + 3% GST) | MetalPrices.Online';
+  const description = `Calculate exact Indian gold jewellery bills from live IBJA/MCX 24K (₹${fmt(r24, 'INR')}/g) & 22K (₹${fmt(r22, 'INR')}/g) rates with making charges (% or ₹/g), HUID hallmarking, and 3% GST.`;
+  const canonicalPath = '/india-gold-jewellery-calculator/';
+
+  const breadcrumbLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: DOMAIN },
+      { '@type': 'ListItem', position: 2, name: 'India Jewellery Calculator', item: `${DOMAIN}${canonicalPath}` },
+    ],
+  };
+
+  const faqLd = {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: [
+      {
+        '@type': 'Question',
+        name: 'How is a 22K gold jewellery bill calculated in India?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'Indian jewellery bills follow: (Net Gold Weight × 22K Rate per gram) + Making Charges + HUID Hallmarking fee, plus 3% GST on the combined total.',
+        },
+      },
+      {
+        '@type': 'Question',
+        name: 'What is the GST on gold jewellery making charges in India?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'When sold as finished jewellery by a jeweller, 3% GST applies to the entire invoice value (gold value + making charges + hallmarking).',
+        },
+      },
+    ],
+  };
+
+  const noscriptContent = `
+      <div style="font-family: Arial, sans-serif; max-width: 900px; margin: 0 auto; padding: 20px; color: #e2e8f0;">
+        <h1>India Gold Jewellery Bill &amp; Making Charges Calculator</h1>
+        <p style="color:#94a3b8;">Verify any Indian jeweller's counter quote against live IBJA / MCX rates per gram, pavan (8g), or tola (11.6638g) with making charges and 3% GST.</p>
+        <ul>
+          <li>🇮🇳 24K Gold (99.9%): ₹${fmt(r24, 'INR')}/g (₹${fmt(r24 * 10, 'INR')} / 10g)</li>
+          <li>🇮🇳 22K Gold (91.6%): ₹${fmt(r22, 'INR')}/g (₹${fmt(r22 * 8, 'INR')} / 8g pavan)</li>
+          <li>🇮🇳 18K Gold (75.0%): ₹${fmt(r18, 'INR')}/g</li>
+        </ul>
+        <p><a href="/dubai-vs-india-gold/">Dubai vs India Gold Price Calculator</a> · <a href="/india/gold/">India Gold Rates</a></p>
+      </div>`;
+
+  return renderSpaShell({
+    title,
+    description,
+    canonicalPath,
+    jsonLd: [breadcrumbLd, faqLd],
+    noscriptContent,
+  });
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
-const sitemapUrls: Array<{ loc: string; priority: string; changefreq: string }> = [
-  { loc: DOMAIN + '/', priority: '1.0', changefreq: 'always' },
-  { loc: DOMAIN + '/news/', priority: '0.7', changefreq: 'weekly' },
-  { loc: DOMAIN + '/tips/', priority: '0.6', changefreq: 'monthly' },
-];
+async function main() {
+  await loadLiveMarketRates();
 
-let pageCount = 0;
+  const latestNewsDate = NEWS_ARTICLES[0]?.date ?? BUILD_DATE;
+  const sitemapUrls: Array<{ loc: string; lastmod?: string; priority: string; changefreq: string }> = [
+    { loc: DOMAIN + '/', lastmod: BUILD_DATE, priority: '1.0', changefreq: 'always' },
+    { loc: DOMAIN + '/dubai-vs-india-gold/', lastmod: BUILD_DATE, priority: '0.9', changefreq: 'daily' },
+    { loc: DOMAIN + '/india-gold-jewellery-calculator/', lastmod: BUILD_DATE, priority: '0.9', changefreq: 'daily' },
+    { loc: DOMAIN + '/news/', lastmod: latestNewsDate, priority: '0.7', changefreq: 'weekly' },
+    { loc: DOMAIN + '/tips/', lastmod: BUILD_DATE, priority: '0.6', changefreq: 'monthly' },
+  ];
 
-// Generate News and Tips SPA shell pages
-write(path.join(DIST, 'news', 'index.html'), buildNewsPage());
-pageCount++;
-write(path.join(DIST, 'tips', 'index.html'), buildTipsPage());
-pageCount++;
+  let pageCount = 0;
 
-// Per-article news detail pages
-for (const article of NEWS_ARTICLES) {
-  write(path.join(DIST, 'news', article.date, article.titleSlug, 'index.html'), buildNewsArticlePage(article));
-  sitemapUrls.push({ loc: `${DOMAIN}${newsArticlePath(article)}`, priority: '0.6', changefreq: 'monthly' });
+  // Generate high-intent tool, News, and Tips SPA shell pages
+  write(path.join(DIST, 'dubai-vs-india-gold', 'index.html'), buildDubaiVsIndiaPage());
   pageCount++;
-}
-
-for (const country of COUNTRIES) {
-  // Country overview page
-  write(path.join(DIST, country.slug, 'index.html'), buildCountryPage(country));
-  sitemapUrls.push({ loc: `${DOMAIN}/${country.slug}/`, priority: '0.9', changefreq: 'daily' });
+  write(path.join(DIST, 'india-gold-jewellery-calculator', 'index.html'), buildIndiaJewelleryPage());
+  pageCount++;
+  write(path.join(DIST, 'news', 'index.html'), buildNewsPage());
+  pageCount++;
+  write(path.join(DIST, 'tips', 'index.html'), buildTipsPage());
   pageCount++;
 
-  // Metal detail pages
-  for (const metal of METALS) {
-    write(path.join(DIST, country.slug, metal, 'index.html'), buildMetalPage(country, metal));
-    sitemapUrls.push({ loc: `${DOMAIN}/${country.slug}/${metal}/`, priority: '0.8', changefreq: 'daily' });
+  // Per-article news detail pages
+  for (const article of NEWS_ARTICLES) {
+    write(path.join(DIST, 'news', article.date, article.titleSlug, 'index.html'), buildNewsArticlePage(article));
+    sitemapUrls.push({ loc: `${DOMAIN}${newsArticlePath(article)}`, lastmod: article.date, priority: '0.6', changefreq: 'monthly' });
     pageCount++;
   }
+
+  for (const country of COUNTRIES) {
+    // Country overview page
+    write(path.join(DIST, country.slug, 'index.html'), buildCountryPage(country));
+    sitemapUrls.push({ loc: `${DOMAIN}/${country.slug}/`, lastmod: BUILD_DATE, priority: '0.9', changefreq: 'daily' });
+    pageCount++;
+
+    // Metal detail pages
+    for (const metal of METALS) {
+      write(path.join(DIST, country.slug, metal, 'index.html'), buildMetalPage(country, metal));
+      sitemapUrls.push({ loc: `${DOMAIN}/${country.slug}/${metal}/`, lastmod: BUILD_DATE, priority: '0.8', changefreq: 'daily' });
+      pageCount++;
+    }
+  }
+
+  write(path.join(DIST, 'sitemap.xml'), buildSitemap(sitemapUrls));
+  console.log(`✓ Generated ${pageCount} pages and sitemap.xml (${sitemapUrls.length} URLs)`);
 }
 
-write(path.join(DIST, 'sitemap.xml'), buildSitemap(sitemapUrls));
-console.log(`✓ Generated ${pageCount} pages and sitemap.xml (${sitemapUrls.length} URLs)`);
+main().catch((err) => {
+  console.error('generate-pages failed:', err);
+  process.exit(1);
+});

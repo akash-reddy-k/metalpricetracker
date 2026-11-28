@@ -115,7 +115,8 @@ Render auto-deploy must be **disabled** — deploys only via the release workflo
 ### Required environment variables
 
 **Render** (backend):
-- None required — CORS is open to all origins
+- `TOKEN_SECRET` — random HMAC secret for `X-Token` verification (`openssl rand -hex 32`)
+- `ALLOWED_ORIGINS` — comma-separated CORS origins (required in production for browser access, e.g. `https://metalprices.online,https://www.metalprices.online` or `https://*.metalpricetracker.pages.dev`; unset in production blocks cross-origin browser requests)
 
 **Cloudflare Pages** (frontend):
 - `VITE_HONO_SERVER_URL` — e.g. `https://api.metalprices.online`
@@ -125,27 +126,34 @@ Render auto-deploy must be **disabled** — deploys only via the release workflo
 
 ## Weekly News Generator
 
-A GitHub Actions workflow (`.github/workflows/weekly-news.yml`) publishes a
-plain-English precious-metals market recap once a week, hands-free. Articles are
-served at `/news` and `/news/:date/:slug` on the live site.
+An automated pipeline publishes a plain-English precious-metals market recap once a week without using GitHub Actions minutes. Articles are served at `/news` and `/news/:date/:slug` on the live site.
 
-**How it works**
+**How it works (Render + Cloudflare Worker Cron)**
 
-1. Runs every Sunday at 00:30 UTC, or on demand via *Actions → Weekly News Generator → Run workflow*.
-2. `npm run generate-news` pulls live metal prices plus the macro drivers that move them — US Dollar Index (DXY), US 10-year Treasury yield, WTI crude — from TradingView, computes week-over-week moves, and asks Google Gemini to write the article. If Gemini is unavailable it falls back to a deterministic template, so the job always produces an article.
-3. The result is written as its own file under `frontend/src/data/news/`, named by a unique publish timestamp (e.g. `2026-10-12T11-34-42Z.json`). Vite inlines every file in that folder at build time and the app sorts them newest-first. The generator prunes the oldest files beyond the latest 52 so the list self-trims to ~1 year. Each entry is tagged `generator: "gemini" | "template"`.
-4. Because `main` is protected ("Changes must be made through a pull request"), the workflow pushes to a dated branch `news/weekly-YYYY-MM-DD`, opens a PR, polls until the required checks (the Cloudflare Pages deploy) pass, then squash-merges the PR and deletes the branch — all via the GitHub REST API using the built-in `GITHUB_TOKEN`. If it can't merge within ~15 minutes it leaves the PR open for a manual merge.
-
-**Every run publishes a new article.** Because each article is a separate timestamped file, there is no per-date de-duplication — a manually triggered article and the automated weekly one can coexist on the same calendar day. Each is individually routable; the detail URL stays `/news/{date}/{titleSlug}`, and the generator makes the slug unique within a date if two articles would otherwise collide.
+1. A lightweight Cloudflare Worker (`workers/news-cron/`) fires every Sunday at 00:30 UTC (`30 0 * * 0`) and sends an authenticated `POST` to `/jobs/weekly-news` on the Render backend.
+2. The Render backend pulls live metal prices plus the macro drivers that move them — US Dollar Index (DXY), US 10-year Treasury yield, WTI crude — from TradingView, fetches the previous article from GitHub to compute week-over-week moves, and asks Google Gemini to write the article (falling back to a deterministic template if Gemini is unavailable).
+3. Render commits `frontend/src/data/news/<timestamp>.json` (pruning older files beyond the latest 52) onto a `news/weekly-<timestamp>` branch via the GitHub REST API, opens a PR, waits for Cloudflare Pages checks, and merges it with the GitHub App bypass token (`NEWS_BOT_APP_ID` / `NEWS_BOT_PRIVATE_KEY` or `GITHUB_TOKEN`). Cloudflare Pages then rebuilds and deploys the static SEO pages.
 
 **Configuration**
 
-| Name | Kind | Description |
-|---|---|---|
-| `GEMINI_API_KEY` | Secret | Google AI Studio key (free tier). If unset, the template fallback is used. |
-| `GEMINI_MODEL` | Variable _(optional)_ | Override the Gemini model. Defaults to `gemini-3.8-flash`. |
+On **Render** (backend environment variables):
 
-Run it locally (writes a new file under `frontend/src/data/news/`):
+| Name | Required | Description |
+|---|---|---|
+| `NEWS_CRON_SECRET` | Yes | Shared Bearer secret checked by `POST /jobs/weekly-news` |
+| `NEWS_BOT_APP_ID` + `NEWS_BOT_PRIVATE_KEY` | Yes *(or `GITHUB_TOKEN`)* | GitHub App on the `main` ruleset bypass list |
+| `GEMINI_API_KEY` | _(Optional)_ | Google AI Studio key (free tier); template fallback is used if unset |
+| `GEMINI_MODEL` | _(Optional)_ | Override Gemini model (default: `gemini-3.8-flash`) |
+| `NEWS_AUTO_CATCHUP` | _(Optional)_ | Set `true` to also auto-generate if `main` has no article newer than 7 days |
+
+On **Cloudflare Workers** (`cd workers/news-cron`):
+
+```bash
+npx wrangler secret put NEWS_CRON_SECRET   # same secret as Render
+npx wrangler deploy
+```
+
+Run locally (writes a new file under `frontend/src/data/news/`):
 
 ```bash
 cd frontend

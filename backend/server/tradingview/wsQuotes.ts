@@ -17,11 +17,15 @@ interface QuoteDataMessage {
   v?: Partial<QuoteAccumulator>;
 }
 
-function collectValidQuotes(accumulated: Map<string, QuoteAccumulator>, fetchedAt: number): Quote[] {
+function collectValidQuotes(
+  accumulated: Map<string, QuoteAccumulator>,
+  fetchedAt: number,
+  allowUnlisted: boolean
+): Quote[] {
   const quotes: Quote[] = [];
 
   for (const [symbol, data] of accumulated) {
-    if (!TICKERS[symbol]) continue;
+    if (!allowUnlisted && !TICKERS[symbol]) continue;
     const price = Number(data.lp);
     if (!Number.isFinite(price) || price <= 0) continue;
 
@@ -44,8 +48,12 @@ function collectValidQuotes(accumulated: Map<string, QuoteAccumulator>, fetchedA
  * covering spot metals, FX pairs, COMEX, NYMEX, and TOCOM (exchange-restricted
  * MCX/SHFE contracts require the HTTP scanner or derived-spot fallback).
  */
-export async function fetchQuotesViaWebSocket(tickers: string[]): Promise<Quote[]> {
+export async function fetchQuotesViaWebSocket(
+  tickers: string[],
+  options?: { allowUnlisted?: boolean }
+): Promise<Quote[]> {
   if (tickers.length === 0) return [];
+  const allowUnlisted = Boolean(options?.allowUnlisted);
 
   const socket = await connectTradingViewSocket((message) => new Error(message));
   const quoteSession = randomId('qs_');
@@ -62,7 +70,7 @@ export async function fetchQuotesViaWebSocket(tickers: string[]): Promise<Quote[
         settled = true;
         clearTimeout(timer);
         socket.close();
-        const quotes = collectValidQuotes(accumulated, Date.now());
+        const quotes = collectValidQuotes(accumulated, Date.now(), allowUnlisted);
         if (quotes.length > 0) {
           resolve(quotes);
         } else {
@@ -79,7 +87,7 @@ export async function fetchQuotesViaWebSocket(tickers: string[]): Promise<Quote[
         settled = true;
         clearTimeout(timer);
         socket.close();
-        const quotes = collectValidQuotes(accumulated, Date.now());
+        const quotes = collectValidQuotes(accumulated, Date.now(), allowUnlisted);
         if (quotes.length > 0) resolve(quotes);
         else reject(err);
       });

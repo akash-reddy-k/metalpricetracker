@@ -61,7 +61,12 @@ function isTransientError(err: unknown): boolean {
   return true; // network/abort errors are worth one retry
 }
 
-async function scanOnce(tickers: string[]): Promise<Quote[]> {
+export interface FetchQuotesOptions {
+  /** Allow callers such as the news generator to fetch macro tickers outside TICKERS. */
+  allowUnlisted?: boolean;
+}
+
+async function scanOnce(tickers: string[], options?: FetchQuotesOptions): Promise<Quote[]> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
@@ -95,7 +100,7 @@ async function scanOnce(tickers: string[]): Promise<Quote[]> {
 
     for (const item of body.data) {
       if (!item?.s || !Array.isArray(item.d)) continue;
-      if (!TICKERS[item.s]) continue;
+      if (!options?.allowUnlisted && !TICKERS[item.s]) continue;
 
       const price = Number(item.d[0]);
       // A zero or non-finite close means the feed has nothing useful; skip rather
@@ -118,11 +123,11 @@ async function scanOnce(tickers: string[]): Promise<Quote[]> {
   }
 }
 
-async function fetchFromScanner(tickers: string[]): Promise<Quote[]> {
+async function fetchFromScanner(tickers: string[], options?: FetchQuotesOptions): Promise<Quote[]> {
   let lastError: unknown;
   for (let attempt = 0; attempt < MAX_TRANSIENT_ATTEMPTS; attempt++) {
     try {
-      const quotes = await scanOnce(tickers);
+      const quotes = await scanOnce(tickers, options);
       consecutiveRateLimits = 0;
       scannerCooldownUntil = 0;
       return quotes;
@@ -142,15 +147,18 @@ async function fetchFromScanner(tickers: string[]): Promise<Quote[]> {
  * and falling back to TradingView's chart WebSocket quote session when the
  * scanner endpoint is rate-limited or unavailable.
  */
-export async function fetchQuotes(tickers: string[]): Promise<Quote[]> {
+export async function fetchQuotes(
+  tickers: string[],
+  options?: FetchQuotesOptions
+): Promise<Quote[]> {
   if (tickers.length === 0) return [];
 
   if (Date.now() < scannerCooldownUntil) {
-    return fetchQuotesViaWebSocket(tickers);
+    return fetchQuotesViaWebSocket(tickers, options);
   }
 
   try {
-    return await fetchFromScanner(tickers);
+    return await fetchFromScanner(tickers, options);
   } catch (err) {
     if (err instanceof ScannerError && err.status === 429) {
       consecutiveRateLimits++;
@@ -169,7 +177,7 @@ export async function fetchQuotes(tickers: string[]): Promise<Quote[]> {
     }
 
     try {
-      return await fetchQuotesViaWebSocket(tickers);
+      return await fetchQuotesViaWebSocket(tickers, options);
     } catch (wsErr) {
       throw err instanceof Error ? err : wsErr instanceof Error ? wsErr : new ScannerError(String(wsErr));
     }

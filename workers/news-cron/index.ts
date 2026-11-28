@@ -15,6 +15,9 @@ interface ExecutionContext {
 const WEEKLY_NEWS_CRON = '30 0 * * SUN';
 
 async function callBackend(env: Env, path: string, init: RequestInit = {}): Promise<void> {
+  if (!env.BACKEND_URL) {
+    throw new Error('Missing BACKEND_URL environment variable');
+  }
   const base = env.BACKEND_URL.replace(/\/+$/, '');
   const res = await fetch(`${base}${path}`, {
     ...init,

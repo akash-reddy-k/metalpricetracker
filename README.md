@@ -115,7 +115,8 @@ Render auto-deploy must be **disabled** — deploys only via the release workflo
 ### Required environment variables
 
 **Render** (backend):
-- None required — CORS is open to all origins
+- `TOKEN_SECRET` — random HMAC secret for `X-Token` verification (`openssl rand -hex 32`)
+- `ALLOWED_ORIGINS` — comma-separated CORS origins (required in production for browser access, e.g. `https://metalprices.online,https://www.metalprices.online` or `https://*.metalpricetracker.pages.dev`; unset in production blocks cross-origin browser requests)
 
 **Cloudflare Pages** (frontend):
 - `VITE_HONO_SERVER_URL` — e.g. `https://api.metalprices.online`

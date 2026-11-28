@@ -912,29 +912,9 @@ function renderSpaShell(opts: {
     .join('\n');
   html = html.replace('</head>', `${jsonLdBlock}\n</head>`);
 
-  // Replace root div content with the crawlable noscript body
-  const rootOpen = html.indexOf('<div id="root">');
-  if (rootOpen !== -1) {
-    const afterOpen = rootOpen + '<div id="root">'.length;
-    let depth = 1;
-    let i = afterOpen;
-    while (i < html.length && depth > 0) {
-      const nextOpen = html.indexOf('<div', i);
-      const nextClose = html.indexOf('</div>', i);
-      if (nextClose === -1) break;
-      if (nextOpen !== -1 && nextOpen < nextClose) {
-        depth++;
-        i = nextOpen + 4;
-      } else {
-        depth--;
-        if (depth === 0) {
-          html = html.substring(0, afterOpen) + noscriptContent + '\n    ' + html.substring(nextClose);
-          break;
-        }
-        i = nextClose + 6;
-      }
-    }
-  }
+  // Inject route-specific SEO body inside <noscript> so real browsers show the
+  // clean loading spinner in #root without flashing raw static HTML on refresh.
+  html = html.replace(/<noscript>[\s\S]*?<\/noscript>/, `<noscript>\n${noscriptContent}\n    </noscript>`);
 
   return html;
 }

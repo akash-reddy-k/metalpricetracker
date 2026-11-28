@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Outlet, NavLink, useNavigate } from 'react-router-dom';
+import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import type { SpotPrices, MetalType, CurrencyType, WeightUnit, AppOutletContext } from './types/metals';
 import { FALLBACK_SPOT_PRICES } from './services/priceEngine';
 import { EXCHANGE_RATES, COUNTRIES } from './data/countries';
@@ -8,14 +8,51 @@ import { METAL_TICKERS, TICKER_TO_CURRENCY } from './services/api';
 import { Coins, ShieldCheck, Home, Newspaper, Lightbulb, Plane, Gem } from 'lucide-react';
 import './index.css';
 
+const CURRENCY_STORAGE_KEY = 'mpt_selected_currency';
+
+function getInitialCurrency(): CurrencyType {
+  try {
+    const saved = localStorage.getItem(CURRENCY_STORAGE_KEY);
+    if (saved && COUNTRIES.some((c) => c.currency === saved)) {
+      return saved as CurrencyType;
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+  return 'USD';
+}
+
 function App() {
   const navigate = useNavigate();
-  const [selectedCurrency, setSelectedCurrency] = useState<CurrencyType>('USD');
+  const location = useLocation();
+  const [selectedCurrency, setSelectedCurrency] = useState<CurrencyType>(getInitialCurrency);
   const [activeMetal, setActiveMetal] = useState<MetalType>('gold');
   const [refreshInterval, setRefreshInterval] = useState<number>(60);
   const [weightUnit, setWeightUnit] = useState<WeightUnit>('g');
+  const [geoSettled, setGeoSettled] = useState<boolean>(() => {
+    try {
+      return Boolean(localStorage.getItem(CURRENCY_STORAGE_KEY));
+    } catch {
+      return false;
+    }
+  });
+  const [bootTimedOut, setBootTimedOut] = useState<boolean>(false);
 
   const { quotes, status, lastUpdated, stale, reconnect } = useLiveQuotes(refreshInterval * 1000);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setBootTimedOut(true), 2500);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const handleSelectCurrency = (currency: CurrencyType) => {
+    setSelectedCurrency(currency);
+    try {
+      localStorage.setItem(CURRENCY_STORAGE_KEY, currency);
+    } catch {
+      /* ignore */
+    }
+  };
 
   const prices = useMemo<SpotPrices>(() => {
     const read = (metal: MetalType) =>
@@ -50,59 +87,62 @@ function App() {
 
   const isFetching = status === 'connecting';
 
-  // Defer geo-detection so it doesn't compete with initial render / LCP
+  // Run geo-detection immediately when currency isn't already known so the
+  // initial loading spinner waits for the real country currency without flashing.
   useEffect(() => {
+    let cancelled = false;
     const detectGeoLocation = async () => {
       try {
-        let countryCode = '';
+        let alreadySaved = false;
         try {
-          const response = await fetch('https://freeipapi.com/api/json');
-          if (response.ok) {
-            const data = await response.json();
-            countryCode = data.countryCode;
-          }
-        } catch (e) {
-          console.warn('FreeIPAPI failed, trying ipapi.co:', e);
+          alreadySaved = Boolean(localStorage.getItem(CURRENCY_STORAGE_KEY));
+        } catch {
+          alreadySaved = false;
         }
-        if (!countryCode) {
+        if (alreadySaved) {
+          setGeoSettled(true);
+          return;
+        }
+
+        const endpoints: Array<{ url: string; readCode: (d: Record<string, string>) => string | undefined }> = [
+          { url: 'https://freeipapi.com/api/json', readCode: (d) => d.countryCode },
+          { url: 'https://ipapi.co/json/', readCode: (d) => d.country_code },
+          { url: 'https://ipinfo.io/json', readCode: (d) => d.country },
+        ];
+
+        let countryCode = '';
+        for (const ep of endpoints) {
+          if (cancelled) return;
           try {
-            const response = await fetch('https://ipapi.co/json/');
+            const response = await fetch(ep.url, { signal: AbortSignal.timeout(1200) });
             if (response.ok) {
-              const data = await response.json();
-              countryCode = data.country_code;
+              const data = (await response.json()) as Record<string, string>;
+              const code = ep.readCode(data);
+              if (code) {
+                countryCode = code;
+                break;
+              }
             }
-          } catch (e) {
-            console.warn('ipapi.co failed, trying ipinfo.io:', e);
+          } catch {
+            // Try next fallback geo provider
           }
         }
-        if (!countryCode) {
-          try {
-            const response = await fetch('https://ipinfo.io/json');
-            if (response.ok) {
-              const data = await response.json();
-              countryCode = data.country;
-            }
-          } catch (e) {
-            console.warn('ipinfo.io failed:', e);
-          }
-        }
-        if (countryCode) {
+
+        if (!cancelled && countryCode) {
           const matched = COUNTRIES.find((c) => c.code.toUpperCase() === countryCode.toUpperCase());
           if (matched) {
-            setSelectedCurrency(matched.currency);
-            console.log(`Auto-detected location: ${matched.name} (${matched.currency})`);
+            handleSelectCurrency(matched.currency);
           }
         }
-      } catch (err) {
-        console.warn('Failed to auto-detect country location, falling back to USD default:', err);
+      } finally {
+        if (!cancelled) setGeoSettled(true);
       }
     };
-    // Wait for first paint before hitting geo APIs
-    if ('requestIdleCallback' in window) {
-      (window as any).requestIdleCallback(() => detectGeoLocation(), { timeout: 4000 });
-    } else {
-      setTimeout(detectGeoLocation, 2000);
-    }
+
+    detectGeoLocation();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const statusColor =
@@ -123,10 +163,17 @@ function App() {
             ? 'Stale feed'
             : `Live • ${lastUpdated?.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
 
+  const hasLiveQuotes = Object.keys(quotes).length > 0;
+  const isNonPriceRoute =
+    location.pathname.startsWith('/news') || location.pathname.startsWith('/tips');
+  const isReady =
+    isNonPriceRoute ||
+    ((hasLiveQuotes || status === 'offline' || bootTimedOut) && (geoSettled || bootTimedOut));
+
   const outletCtx: AppOutletContext = {
     prices,
     selectedCurrency,
-    setSelectedCurrency,
+    setSelectedCurrency: handleSelectCurrency,
     activeMetal,
     setActiveMetal,
     weightUnit,
@@ -134,6 +181,36 @@ function App() {
     exchangeRates,
     changePercents,
   };
+
+  if (!isReady) {
+    return (
+      <div
+        style={{
+          minHeight: '85vh',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '14px',
+          color: 'var(--text-secondary)',
+        }}
+      >
+        <div
+          className="spinning-sparkle"
+          style={{
+            width: 36,
+            height: 36,
+            border: '3px solid rgba(255,255,255,0.1)',
+            borderTopColor: '#F59E0B',
+            borderRadius: '50%',
+          }}
+        />
+        <span style={{ fontSize: '13px', letterSpacing: '0.3px' }}>
+          Loading live market rates…
+        </span>
+      </div>
+    );
+  }
 
   return (
     <>
@@ -215,7 +292,7 @@ function App() {
               id="currency-select-main"
               className="currency-select"
               value={selectedCurrency}
-              onChange={(e) => setSelectedCurrency(e.target.value as CurrencyType)}
+              onChange={(e) => handleSelectCurrency(e.target.value as CurrencyType)}
             >
               <option value="USD">USD ($)</option>
               <option value="EUR">EUR (€)</option>

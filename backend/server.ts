@@ -67,6 +67,9 @@ const historyCache = new Map<string, { bars: unknown; expiresAt: number }>();
 // ── Auth & rate limiting ──────────────────────────────────────────────────────
 
 const TOKEN_SECRET = process.env.TOKEN_SECRET; // undefined in local dev = no auth required
+if (process.env.NODE_ENV === 'production' && !TOKEN_SECRET) {
+  console.warn('[auth] TOKEN_SECRET is unset in production — X-Token verification is disabled.');
+}
 const TOKEN_WINDOW_MS = 15 * 60 * 1000;
 
 function currentWindow(): number { return Math.floor(Date.now() / TOKEN_WINDOW_MS); }
@@ -109,7 +112,39 @@ function getClientIp(c: { req: { header: (h: string) => string | undefined } }):
 
 const app = new Hono();
 
-app.use('*', cors({ origin: '*', allowMethods: ['GET', 'POST', 'OPTIONS'] }));
+const configuredOrigins = (process.env.ALLOWED_ORIGINS ?? '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+if (process.env.NODE_ENV === 'production' && configuredOrigins.length === 0) {
+  console.warn('[cors] ALLOWED_ORIGINS is unset in production — all cross-origin browser requests are blocked.');
+}
+
+function matchesOriginRule(origin: string, rule: string): boolean {
+  if (rule === '*') return true;
+  if (!rule.includes('*')) return origin === rule;
+  // Support wildcard subdomain patterns like https://*.metalpricetracker.pages.dev
+  const escaped = rule.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[a-z0-9-]+');
+  return new RegExp(`^${escaped}$`, 'i').test(origin);
+}
+
+function resolveCorsOrigin(origin: string): string | null {
+  if (!origin) return null;
+  if (configuredOrigins.length > 0) {
+    return configuredOrigins.some((rule) => matchesOriginRule(origin, rule)) ? origin : null;
+  }
+  return process.env.NODE_ENV !== 'production' ? origin : null;
+}
+
+app.use(
+  '*',
+  cors({
+    origin: (origin) => resolveCorsOrigin(origin),
+    allowMethods: ['GET', 'POST', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'X-Token', 'Authorization'],
+  })
+);
 
 function isValidCronAuth(authHeader: string | undefined): boolean {
   const secret = process.env.NEWS_CRON_SECRET;
@@ -119,14 +154,18 @@ function isValidCronAuth(authHeader: string | undefined): boolean {
   return expected.length === provided.length && timingSafeEqual(expected, provided);
 }
 
-// /token and /health are public; /jobs/* uses Bearer NEWS_CRON_SECRET; everything else uses X-Token.
+// /health is public; /jobs/* uses Bearer NEWS_CRON_SECRET; /token is rate-limited; all other endpoints check rate limit + X-Token.
 app.use('*', async (c, next) => {
-  if (c.req.path === '/health' || c.req.path === '/token' || c.req.path.startsWith('/jobs/')) {
+  if (c.req.path === '/health' || c.req.path.startsWith('/jobs/')) {
     return next();
   }
 
   if (isRateLimited(getClientIp(c))) {
     return c.json({ error: 'rate_limited' }, 429);
+  }
+
+  if (c.req.path === '/token') {
+    return next();
   }
 
   if (TOKEN_SECRET) {

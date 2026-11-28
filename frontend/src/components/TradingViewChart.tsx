@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, memo } from 'react';
+import React, { useEffect, useRef, useState, memo } from 'react';
 import type { MetalType, CurrencyType, WeightUnit } from '../types/metals';
 import { COUNTRIES, getMetalImportDuty } from '../data/countries';
 import { GRAMS_PER_TROY_OZ, WEIGHT_CONVERSIONS } from '../services/priceEngine';
@@ -93,12 +93,23 @@ function buildSymbol(
   };
 }
 
+type ChartInterval = 'D' | 'W' | 'M';
+
+const INTERVAL_OPTIONS: Array<{ interval: ChartInterval; label: string }> = [
+  { interval: 'D', label: 'Daily (1Y)' },
+  { interval: 'W', label: 'Weekly (5Y)' },
+  { interval: 'M', label: 'Monthly (All)' },
+];
+
 /**
  * Inner widget that mounts TradingView's Advanced Chart Widget.
- * The parent passes a React `key` matching `symbol` so React unmounts and mounts
- * a fresh instance whenever metal, currency, or weight unit changes.
+ * The parent passes a React `key` matching `symbol + interval` so React
+ * remounts a fresh, centered instance whenever symbol or timeframe changes.
  */
-const TradingViewWidget: React.FC<{ symbol: string }> = ({ symbol }) => {
+const TradingViewWidget: React.FC<{ symbol: string; interval: ChartInterval }> = ({
+  symbol,
+  interval,
+}) => {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -118,7 +129,7 @@ const TradingViewWidget: React.FC<{ symbol: string }> = ({ symbol }) => {
     script.innerHTML = JSON.stringify({
       autosize: true,
       symbol,
-      interval: 'D',
+      interval,
       timezone: 'Etc/UTC',
       theme: 'dark',
       style: '1',
@@ -133,7 +144,11 @@ const TradingViewWidget: React.FC<{ symbol: string }> = ({ symbol }) => {
       hide_volume: true,
       support_host: 'https://www.tradingview.com',
       studies: ['STD;SMA'],
-      withdateranges: true,
+      // TradingView formula symbols (e.g. FX_IDC:XAUINRG*1.15) only support D/W/M bars
+      // on the free embed; bottom date-range buttons trigger unsupported intraday spreads
+      // and leave the chart scrolled to the left edge.
+      withdateranges: false,
+      disabled_features: ['header_resolutions', 'timeframes_toolbar'],
       details: false,
     });
 
@@ -142,7 +157,7 @@ const TradingViewWidget: React.FC<{ symbol: string }> = ({ symbol }) => {
     return () => {
       if (container) container.innerHTML = '';
     };
-  }, [symbol]);
+  }, [symbol, interval]);
 
   return (
     <div
@@ -163,6 +178,7 @@ const TradingViewChart: React.FC<TradingViewChartProps> = ({
   selectedCurrency,
   weightUnit,
 }) => {
+  const [interval, setInterval] = useState<ChartInterval>('D');
   const { symbol: tvSymbol, dutyPercent, countryFlag, countryName } = buildSymbol(
     activeMetal,
     selectedCurrency,
@@ -214,27 +230,52 @@ const TradingViewChart: React.FC<TradingViewChartProps> = ({
         </span>
       </div>
 
-      {setActiveMetal && (
-        <div className="metal-toggles" style={{ marginBottom: '12px' }}>
-          {METAL_OPTIONS.map((m) => (
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '10px',
+          marginBottom: '12px',
+        }}
+      >
+        {setActiveMetal ? (
+          <div className="metal-toggles" style={{ marginBottom: 0 }}>
+            {METAL_OPTIONS.map((m) => (
+              <button
+                key={m.value}
+                className={`tf-btn ${activeMetal === m.value ? 'active' : ''}`}
+                onClick={() => setActiveMetal(m.value)}
+                style={
+                  activeMetal === m.value
+                    ? { borderColor: m.color, color: m.color }
+                    : undefined
+                }
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div />
+        )}
+
+        <div className="timeframe-toggles">
+          {INTERVAL_OPTIONS.map((opt) => (
             <button
-              key={m.value}
-              className={`tf-btn ${activeMetal === m.value ? 'active' : ''}`}
-              onClick={() => setActiveMetal(m.value)}
-              style={
-                activeMetal === m.value
-                  ? { borderColor: m.color, color: m.color }
-                  : undefined
-              }
+              key={opt.interval}
+              className={`tf-btn ${interval === opt.interval ? 'active' : ''}`}
+              onClick={() => setInterval(opt.interval)}
             >
-              {m.label}
+              {opt.label}
             </button>
           ))}
         </div>
-      )}
+      </div>
 
       <div className="tv-chart-wrapper">
-        <TradingViewWidget key={tvSymbol} symbol={tvSymbol} />
+        <TradingViewWidget key={`${tvSymbol}-${interval}`} symbol={tvSymbol} interval={interval} />
       </div>
     </div>
   );

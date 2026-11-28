@@ -5,10 +5,10 @@ import type { WeightUnit } from '../types/metals';
  * quote arrives. Not a simulation: these are static and never tick.
  */
 export const FALLBACK_SPOT_PRICES = {
-  gold: 4603.0,
-  silver: 68.94,
-  platinum: 1877.0,
-  palladium: 1344.0,
+  gold: 3653.6,
+  silver: 43.72,
+  platinum: 1329.0,
+  palladium: 892.99,
 };
 
 export const GRAMS_PER_TROY_OZ = 31.1034768;

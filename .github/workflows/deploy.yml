@@ -1,8 +1,7 @@
-name: Deploy
+name: Deploy Frontend
 
 # Triggered by releases created by release-please.
-# linked-versions in release-please-config.json ensures backend and frontend
-# always share the same version, so these deploys are always compatible.
+# Backend deploys automatically from main via Render's GitHub integration.
 on:
   release:
     types: [published]
@@ -21,7 +20,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
@@ -41,11 +40,3 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy frontend/dist --project-name=metalpricetracker
-
-  deploy-backend:
-    name: Backend → Render
-    runs-on: ubuntu-latest
-    environment: live
-    steps:
-      - name: Trigger Render deploy
-        run: curl -s -X POST "${{ secrets.RENDER_DEPLOY_HOOK }}"
